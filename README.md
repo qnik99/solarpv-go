@@ -10,6 +10,12 @@ does not endorse it.
 
 It uses only the standard library of Go and needs Go 1.26 or newer.
 
+```bash
+go get github.com/qnik99/solarpv-go
+```
+
+Before version 1.0, names and functions can still change.
+
 ## Example
 
 ```go
@@ -354,6 +360,35 @@ python3 -m venv .venv && .venv/bin/pip install -r tools/reference/requirements.t
 BSD-3-Clause, the licence of pvlib python. The code is converted from pvlib, so
 [LICENSE](LICENSE) keeps its three copyright notices of 2013, 2014 and 2023.
 
-`testdata/modules.csv` holds 300 lines of the module list of the California Energy
-Commission, from the copy that comes with pvlib. The samples of weather files, `module.pan`
-and `inverter.ond` come from pvlib and its tests.
+## Credits
+
+The models are the work of the authors and contributors of pvlib python, and of the
+researchers named in the comments of the code. When you publish results, please cite pvlib
+python, as its authors ask: Anderson, K., Hansen, C., Holmgren, W., Jensen, A., Mikofski, M.,
+and Driesse, A., "pvlib python: 2023 project update", Journal of Open Source Software, 8(92),
+5994, 2023, [doi.org/10.21105/joss.05994](https://doi.org/10.21105/joss.05994).
+
+[testdata](testdata) has small samples of these sources. All of them were taken from the
+copies in pvlib python and its tests:
+
+| Files | Source |
+|---|---|
+| `modules.csv`, `inverters.csv` | California Energy Commission, [lists of solar equipment](https://solarequipment.energy.ca.gov/), as prepared for the [System Advisor Model](https://github.com/NatLabRockies/SAM) (SAM) of NREL |
+| `sandia_modules.csv` | Sandia National Laboratories, measured modules, from the libraries of SAM |
+| `typical.pvgis`, `typical.epw` | Data and calculations based on [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en) – © European Union, Joint Research Centre |
+| `typical.tmy3`, `cold.tmy3` | NREL, National Solar Radiation Data Base, typical years TMY3: Wilcox and Marion, [NREL/TP-581-43156](https://www.osti.gov/biblio/928611), 2008 |
+| `turbidity.csv`, `turbidity_months.csv` | World map of turbidity of [SoDa](https://www.soda-pro.com/help/general-knowledge/linke-turbidity-factor), by Remund and others |
+| `module.pan`, `inverter.ond` | Files of the makers ET Solar and ChintPower for PVsyst |
+
+The weather files and the lists are shortened. The other tables are values that pvlib
+calculated, some of them from these samples.
+
+PVsyst is software of PVsyst SA. This project only reads its files. It is not connected with
+PVsyst SA, the pvlib project, or any other maker, laboratory or authority named here, and
+none of them endorses it.
+
+## Support and guarantee
+
+This is a free project. Please report mistakes as issues on GitHub, but there is no promise
+of an answer or a repair. It comes without any guarantee, as the [LICENSE](LICENSE) says. A
+result can be wrong, so check it in another way before money or safety depends on it.
