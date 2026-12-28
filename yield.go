@@ -119,11 +119,11 @@ func (s System) Yield(ctx context.Context, weather []Weather, life Life, workers
 	err = parallelBlocks(ctx, life.Years, 1, workers, func(i int) {
 		left := (100 - aged(i+1)) / (100 - old)
 		inputs := make([]DC, len(s.Arrays))
-		for _, out := range outputs {
+		for j, out := range outputs {
 			for k, a := range out.Arrays {
 				inputs[k] = DC{Power: a.DC * left, Voltage: a.Voltage}
 			}
-			energy[i] += s.Transformer.Out(s.Inverter.AC(inputs))
+			energy[i] += s.ac(inputs, weather[j].Air)
 		}
 		energy[i] *= step.Hours() / 1000
 	})

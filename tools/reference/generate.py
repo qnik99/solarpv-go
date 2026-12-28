@@ -7,8 +7,10 @@
 It writes testdata/*.csv. The inputs are always the same (fixed random seed). The names of some of the later tables
 make only those, for example: generate.py tracker rows
 """
+import json
 import os
 import pathlib
+import shutil
 import sys
 from unittest import mock
 
@@ -21,7 +23,7 @@ from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
 from pvlib.modelchain import ModelChain
-from scipy import stats
+from scipy import interpolate, stats
 
 OUT = pathlib.Path(__file__).resolve().parents[2] / "testdata"
 random = np.random.default_rng(20261228)
@@ -596,7 +598,7 @@ def heat():
                                    surface_tilt=60, module_width=1.0, module_length=1.7))
 
 
-def mixed():
+def partly():
     """Strings whose cell groups get different light. pvlib has only the diode, so the strings are added up here on fine grids."""
     modules = pvsystem.retrieve_sam(path=str(OUT / "modules.csv"))
     rows = []
@@ -682,13 +684,56 @@ def files():
               albedo=table.get("albedo", np.zeros(len(table))), rain=table.get("Lprecip depth (mm)", np.zeros(len(table))))
 
 
+def components():
+    """The PAN and the OND file in the tests of pvlib (its source), what pvlib reads from them, and their curves."""
+    if "PVLIB_TESTS" not in os.environ:
+        print("components: skipped, PVLIB_TESTS is not set to the tests in the source of pvlib")
+        return
+    tests = pathlib.Path(os.environ["PVLIB_TESTS"]) / "data"
+    read = {}
+    for name, source in (("module.pan", "ET-M772BH550GL.PAN"), ("inverter.ond", "CPS SCH275KTL-DO-US-800-250kW_275kVA_1.OND")):
+        shutil.copyfile(tests / source, OUT / name)
+        read[name] = iotools.read_panond(OUT / name, encoding="utf-8-sig")
+        (OUT / f"{name.replace('.', '_')}.json").write_text(json.dumps(read[name], indent=1) + "\n", encoding="utf-8")
+
+    m, n = read["module.pan"]["PVObject_"], 300
+    # The curve goes through the short circuit and the open circuit: two linear equations for the light and the saturation current.
+    thermal = m["Gamma"] * 8.617333262e-05 * 298.15 * m["NCelS"]
+    light, saturation = np.linalg.solve([[1, -np.expm1(m["Isc"] * m["RSerie"] / thermal)], [1, -np.expm1(m["Voc"] / thermal)]],
+                                        [m["Isc"] * (1 + m["RSerie"] / m["RShunt"]), m["Voc"] / m["RShunt"]])
+    irradiance_, cell = mixed(1, 1300, n, 1000, 1000, 200), mixed(-30, 90, n, 25, 50, 25)
+    values = pvsystem.calcparams_pvsyst(irradiance_, cell, alpha_sc=m["muISC"] / 1000, gamma_ref=m["Gamma"], mu_gamma=m["muGamma"], I_L_ref=light, I_o_ref=saturation,
+                                        R_sh_ref=m["RShunt"], R_sh_0=m["Rp_0"], R_s=m["RSerie"], cells_in_series=m["NCelS"], R_sh_exp=m["Rp_Exp"], EgRef=1.12)
+    best = pvsystem.singlediode(*values)
+    write("module_pan", irradiance=irradiance_, cell=cell, power=best["p_mp"], short=best["i_sc"], open=best["v_oc"])
+
+    i, n = read["inverter.ond"]["PVObject_"], 500
+    c = i["Converter"]
+    points = [np.array([c[f"ProfilPIOV{k}"][f"Point_{j + 1}"] for j in range(c[f"ProfilPIOV{k}"]["NPtsEff"])]) for k in (1, 2, 3)]
+    for p in points:
+        p[0, 0] = max(p[0, 0], 0)
+
+    def output(total, voltage):
+        """The three curves at the power, and the parabola through them at the voltage."""
+        at = np.array([np.interp(total, p[:, 0], p[:, 1]) for p in points])
+        volts = np.array(c["VNomEff"][:3])
+        return np.array([interpolate.interp1d(volts, at[:, k], kind="quadratic")(np.clip(v, volts[0], volts[-1])) for k, v in enumerate(voltage)])
+
+    total, share = mixed(0, 278000, n, 0, 499, 500, 12850.8, 253138.9), mixed(0, 1, n, 0, 1)
+    first, second, air = mixed(500, 1500, n, 880, 1174, 1300), mixed(500, 1500, n), mixed(-20, 70, n, 40, 45, 47.5, 50, 55, 60, 65)
+    ac = share * output(total, first) + (1 - share) * output(total, second)
+    limit = np.interp(air, [c["TPMax"], c["TPNom"], c["TPLim1"], c["TPLimAbs"]], np.array([c["PMaxOUT"], c["PNomConv"], c["PLim1"], c["PLimAbs"]]) * 1000)
+    ac = np.where(total < c["PSeuil"], -i["Night_Loss"], np.minimum(ac, limit))
+    write("inverter_ond", total=total, share=share, first=first, second=second, air=air, ac=ac)
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, mixed, files, lifetime)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, partly, files, lifetime, components)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

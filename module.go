@@ -60,9 +60,9 @@ func (m CECModule) Validate() error {
 		within("adjustment in percent", m.Adjust, -200, 200))
 }
 
-// PVsystModule is a module by the model of PVsyst, with the values of a PAN file.
-// They are for 1000 W/m² and 25 °C. The extra losses of thin film modules are not
-// included.
+// PVsystModule is a module by the model of PVsyst. [ReadPAN] makes one from a PAN file.
+// The values are for 1000 W/m² and 25 °C. The loss by recombination of some thin film
+// modules is not included.
 type PVsystModule struct {
 	Light          float64 // A
 	Saturation     float64 // A

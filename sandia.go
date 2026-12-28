@@ -116,4 +116,4 @@ func (i SandiaInverter) Validate() error {
 		within("C0", i.C0, -1, 1), within("C1", i.C1, -1, 1), within("C2", i.C2, -10, 10), within("C3", i.C3, -10, 10))
 }
 
-func (SandiaInverter) needsVoltage() {}
+func (SandiaInverter) needsVoltage() bool { return true }

@@ -206,8 +206,16 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 			CellIrradiance: inside, CellTemperature: warmth, DC: inputs[i].Power, Voltage: inputs[i].Voltage}
 		out.DC += inputs[i].Power
 	}
-	out.AC = s.Transformer.Out(s.Inverter.AC(inputs))
+	out.AC = s.ac(inputs, w.Air)
 	return out
+}
+
+// ac is the power after the inverter and the transformer.
+func (s System) ac(inputs []DC, air float64) float64 {
+	if inverter, warms := s.Inverter.(interface{ ACAt([]DC, float64) float64 }); warms {
+		return s.Transformer.Out(inverter.ACAt(inputs, air))
+	}
+	return s.Transformer.Out(s.Inverter.AC(inputs))
 }
 
 // Validate reports every value of the system that is missing or impossible.
@@ -234,8 +242,8 @@ func (s System) Validate() error {
 		if err := a.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("array %d: %w", i, err))
 		}
-		_, needed := s.Inverter.(interface{ needsVoltage() })
-		if _, unknown := a.Source.(interface{ noVoltage() }); needed && unknown {
+		inverter, asks := s.Inverter.(interface{ needsVoltage() bool })
+		if _, unknown := a.Source.(interface{ noVoltage() }); unknown && asks && inverter.needsVoltage() {
 			errs = append(errs, fmt.Errorf("array %d: the inverter needs a source that knows the voltage", i))
 		}
 	}
