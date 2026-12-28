@@ -38,7 +38,7 @@ func TestSunIgnoresTimeZone(t *testing.T) {
 // pvlib gives "not a number" here. No diffuse light simply gives no sky light.
 func TestNoDiffuseLight(t *testing.T) {
 	sun := SunPosition{ApparentZenith: 60, Azimuth: 180}
-	for model := EvenSky; model <= Perez; model++ {
+	for model := EvenSky; model <= PerezDriesse; model++ {
 		if sky := (Panel{30, 180}).SkyLight(sun, Sunlight{}, 1360, model); sky != (SkyLight{}) {
 			t.Errorf("%s: %+v without light", model, sky)
 		}

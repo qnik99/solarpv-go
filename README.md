@@ -83,9 +83,13 @@ usually the mean of an hour, so use the middle of that hour as its time.
 |---|---|---|
 | Position of the sun | Solar position algorithm of NREL | `solarposition.spa_python` |
 | Light above the atmosphere | Spencer | `irradiance.get_extra_radiation` |
-| Direct and diffuse from global light | Erbs | `irradiance.erbs` |
+| Sunrise, noon and sunset | The same algorithm, solved for the horizon | `solarposition.sun_rise_set_transit_spa` |
+| Light without clouds | Ineichen and Perez, simplified Solis, Bird, Haurwitz | `clearsky` |
+| Haze and turbidity | Kasten, Bird and Hulstrom, Ångström | `atmosphere` |
+| Direct and diffuse from global light | Erbs, Erbs-Driesse, Orgill-Hollands, Boland, Louche, DISC, and DIRINT for series | `irradiance` |
+| Light at the ground from a sensor on a panel | Driesse | `irradiance.ghi_from_poa_driesse_2023` |
 | Air mass | Kasten and Young | `atmosphere.get_relative_airmass` |
-| Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez | `irradiance.get_sky_diffuse` |
+| Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez, Perez-Driesse | `irradiance.get_sky_diffuse` |
 | Trackers with one axis | With and without turning back, on flat or sloping ground | `tracking.singleaxis` |
 | Shade of the next row on direct light | Anderson and Jensen, with blocks by Martínez-Moreno | `shading.shaded_fraction1d`, `shading.direct_martinez` |
 | Light of the sky and the ground between rows | Exact geometry for endless even rows | `bifacial.infinite_sheds` |
@@ -102,8 +106,8 @@ usually the mean of an hour, so use the middle of that hour as its time.
 
 **Not included:** shade that covers only a part of an array (a chimney or a near
 tree), the lighter shade of the first and last row, trackers with two axes, snow,
-dirt or ageing over time, the extra losses of thin film in PVsyst, clear-sky models
-and weather downloads.
+dirt or ageing over time, the extra losses of thin film in PVsyst, the world map of
+turbidity and weather downloads.
 
 ## Many goroutines
 
@@ -152,6 +156,9 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
   300 data sheets, both find the same 239 modules. This package finds one more.
 - **Models of Sandia:** 100 inverters and 80 modules agree with pvlib, and so does a whole
   system of two roofs at one inverter.
+- **Light and sunrise:** 600 clear skies, 800 split moments, a series of 60 days and 300
+  sensors agree with pvlib. Sunrise and sunset agree to 2 seconds up to 60 degrees of
+  latitude. Closer to the poles, the sun is checked to be at the horizon.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
 - **Whole systems:** four systems on four latitudes, and one with strings, agree with
@@ -188,6 +195,10 @@ fit a real plant. No measurements were compared.
   pvlib's own model for double-sided panels also give 7.7%.
 - At night a tracker stands flat, and a `SandiaInverter` takes its night power from the
   grid. pvlib gives "not a number".
+- Where sunrise or sunset is on another date in universal time, pvlib takes the sun of a
+  wrong day. At 49 degrees north in eastern Asia that is about 2 minutes.
+- `SplitSeries` also gives a result for a single moment. pvlib's `dirint` needs an option
+  for that.
 - pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
   check.
 - pvlib has no tracking range or current limit of the inverter for strings. `Input` is
