@@ -219,7 +219,7 @@ inside, as long as the inputs and the results are the same. The numbers are the 
 - **The other formulas** take about the same time on one core, because pvlib works on a
   whole year in one call with fast array operations.
 
-Before the timing, every single value has to agree. They do to 9 digits or more, and to 4
+Before the timing, every single value has to agree. They do to 8 digits or more, and to 4
 digits for the double-sided rows, where pvlib shortens some sums. One clock times both
 sides, and the CPU time shows that one core is one core. Measured on a laptop with a Xeon
 W-11955M, 8 cores and 16 threads, that did little else (2 to 3% busy): no CI job ran, and
