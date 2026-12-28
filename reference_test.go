@@ -153,10 +153,10 @@ func TestPowerMatchesPvlib(t *testing.T) {
 	efficient := PVWattsInverter(5000)
 	efficient.Nominal = 0.985
 	for _, r := range reference(t, "power") {
-		c.near("DC", Rated{Power: 5000, Temperature: -0.0035}.DC(r["light"], r["cell"]), r["dc"], 1e-9, r)
-		c.near("DC, low light", Rated{5000, -0.0035, 0.02}.DC(r["light"], r["cell"]), r["low_light"], 1e-9, r)
-		c.near("AC", PVWattsInverter(5000).AC(r["into"]), r["ac"], 1e-9, r)
-		c.near("AC, 98.5%", efficient.AC(r["into"]), r["ac98"], 1e-9, r)
+		c.near("DC", Rated{Power: 5000, Temperature: -0.0035}.DC(r["light"], r["cell"]).Power, r["dc"], 1e-9, r)
+		c.near("DC, low light", Rated{5000, -0.0035, 0.02}.DC(r["light"], r["cell"]).Power, r["low_light"], 1e-9, r)
+		c.near("AC", PVWattsInverter(5000).AC([]DC{{Power: r["into"]}}), r["ac"], 1e-9, r)
+		c.near("AC, 98.5%", efficient.AC([]DC{{Power: r["into"]}}), r["ac98"], 1e-9, r)
 	}
 	r := reference(t, "losses")[0]
 	c.near("usual losses", PVWattsLosses().Total(), r["usual"], 1e-10, r)
@@ -189,7 +189,7 @@ func TestSystemMatchesModelChain(t *testing.T) {
 		for _, r := range rows {
 			if int(r["case"]) == number {
 				want = append(want, r)
-				weather = append(weather, Weather{r.time(), Sunlight{r["ghi"], r["dni"], r["dhi"]}, r["air"], r["wind"]})
+				weather = append(weather, Weather{Time: r.time(), Light: Sunlight{r["ghi"], r["dni"], r["dhi"]}, Air: r["air"], Wind: r["wind"]})
 			}
 		}
 		outputs, err := system.Run(weather)

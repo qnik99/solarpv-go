@@ -29,7 +29,7 @@ func TestBackMatchesPvlib(t *testing.T) {
 			if int(r["case"]) != number {
 				continue
 			}
-			weather := []Weather{{r.time(), Sunlight{r["ghi"], r["dni"], r["dhi"]}, r["air"], r["wind"]}}
+			weather := []Weather{{Time: r.time(), Light: Sunlight{r["ghi"], r["dni"], r["dhi"]}, Air: r["air"], Wind: r["wind"]}}
 			outputs, err := system.Run(weather)
 			if err != nil {
 				t.Fatal(err)

@@ -33,7 +33,8 @@ outputs, err := system.Run(weather) // one Output for each Weather
 inverter with any number of arrays. Add the results of several systems for a plant
 with several inverters.
 
-**Two kinds of modules.** `Rated` needs only the rated power. `Strings` knows the
+**Three kinds of modules.** `Rated` needs only the rated power. `SandiaStrings` takes
+the measured modules of the Sandia laboratories. `Strings` knows the
 voltage and current of each string, so it can check them against the inverter:
 
 ```go
@@ -52,7 +53,8 @@ source := solarpv.Strings{Module: module, Series: 16, Parallel: 2, Input: input}
 About one data sheet in five has no exact answer: no single diode module gives all
 its rounded values. `FitDatasheet` then returns an error and never a poor fit.
 `ReadCECModules` reads the public list of the California Energy Commission, which
-has fitted values for more than 20,000 modules. `PVsystModule` takes the values of a
+has fitted values for more than 20,000 modules, and `ReadCECInverters` the one of
+inverters. `PVsystModule` takes the values of a
 PAN file.
 
 **Trackers, shade and double-sided panels.** Any array can have rows that shade each
@@ -88,16 +90,20 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Shade of the next row on direct light | Anderson and Jensen, with blocks by Martínez-Moreno | `shading.shaded_fraction1d`, `shading.direct_martinez` |
 | Light of the sky and the ground between rows | Exact geometry for endless even rows | `bifacial.infinite_sheds` |
 | Light on the back of double-sided panels | The same geometry, with any of the sky models | `bifacial.infinite_sheds` |
-| Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz | `iam` |
+| Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz, Sandia, Schlick, measured | `iam` |
+| Reflection of diffuse light | Marion, for any cover | `iam.marion_diffuse` |
+| Colours of the light | Sandia, First Solar | `spectrum.spectral_factor_*` |
 | Cell temperature | Sandia, Faiman, PVsyst, Ross | `temperature` |
 | Voltage and current of a module | Single diode: De Soto, CEC, PVsyst | `pvsystem.calcparams_*`, `pvsystem.singlediode` |
+| Module by measurements | Sandia (SAPM) | `pvsystem.sapm` |
 | Module from a data sheet | De Soto | `ivtools.sdm.fit_desoto` |
 | DC power, losses, inverter | PVWatts version 5, low light by Marion | `pvsystem`, `inverter` |
+| Inverter with a curve for each voltage | Sandia, with one or more trackers | `inverter.sandia`, `inverter.sandia_multi` |
 
 **Not included:** shade that covers only a part of an array (a chimney or a near
 tree), the lighter shade of the first and last row, trackers with two axes, snow,
-dirt or ageing over time, the Sandia module model, the extra losses of thin film in
-PVsyst, spectral effects, clear-sky models and weather downloads.
+dirt or ageing over time, the extra losses of thin film in PVsyst, clear-sky models
+and weather downloads.
 
 ## Many goroutines
 
@@ -106,7 +112,7 @@ PVsyst, spectral effects, clear-sky models and weather downloads.
 - Many goroutines can run one `System`, as long as none of them changes it.
 - `RunParallel` spreads one calculation over several goroutines, gives exactly the
   same results as `Run`, and stops when its context ends.
-- A `Mount`, `Source`, `Cover` or `Heating` of your own must be safe to share too.
+- A `Mount`, `Source`, `Cover`, `Heating`, `Spectrum` or `Inverter` of your own must be safe to share too.
 
 ## Speed
 
@@ -144,6 +150,8 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
   agree with pvlib's exact method. The largest difference anywhere is 0.000005 V, in
   the voltage of a string at its maximum power, where the curve is flat. For the same
   300 data sheets, both find the same 239 modules. This package finds one more.
+- **Models of Sandia:** 100 inverters and 80 modules agree with pvlib, and so does a whole
+  system of two roofs at one inverter.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
 - **Whole systems:** four systems on four latitudes, and one with strings, agree with
@@ -178,7 +186,8 @@ fit a real plant. No measurements were compared.
 - Rows hide more of the sky here than by pvlib's `shading.sky_diffuse_passias`: 7.7% and
   not 1.3% for panels at 30 degrees that cover 60% of the ground. Traced rays and
   pvlib's own model for double-sided panels also give 7.7%.
-- At night a tracker stands flat. pvlib gives "not a number".
+- At night a tracker stands flat, and a `SandiaInverter` takes its night power from the
+  grid. pvlib gives "not a number".
 - pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
   check.
 - pvlib has no tracking range or current limit of the inverter for strings. `Input` is

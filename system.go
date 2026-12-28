@@ -17,6 +17,8 @@ type Array struct {
 	Source  Source  // the modules of the whole array
 	Cover   Cover
 	Heating Heating
+	// Spectrum corrects for the colours of the light. It can be left out.
+	Spectrum Spectrum
 }
 
 // System is one inverter with its arrays. Add the results of several systems for
@@ -37,6 +39,7 @@ type Weather struct {
 	Light Sunlight
 	Air   float64 // °C
 	Wind  float64 // m/s
+	Water float64 // cm of water in the air above the place, only for a [WaterSpectrum]
 }
 
 // Output is what a system does at one moment.
@@ -56,6 +59,7 @@ type ArrayOutput struct {
 	CellIrradiance  float64         // W/m², after the cover, with the useful part of the back
 	CellTemperature float64         // °C
 	DC              float64         // W, after the losses
+	Voltage         float64         // V, 0 when the [Source] does not know it
 }
 
 // Run calculates the output for each moment. It refuses a system or weather with
@@ -77,8 +81,17 @@ func (s System) RunParallel(ctx context.Context, weather []Weather, workers int)
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
+	water := false
+	for _, a := range s.Arrays {
+		_, needed := a.Spectrum.(interface{ needsWater() })
+		water = water || needed
+	}
 	for i, w := range weather {
-		if err := w.validate(); err != nil {
+		err := w.validate()
+		if water && !(w.Water > 0) {
+			err = errors.Join(err, errNoWater)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("weather %d: %w", i, err)
 		}
 	}
@@ -86,8 +99,9 @@ func (s System) RunParallel(ctx context.Context, weather []Weather, workers int)
 	outputs := make([]Output, len(weather))
 	n := len(s.Arrays)
 	arrays := make([]ArrayOutput, len(weather)*n)
+	inputs := make([]DC, len(weather)*n) // of the inverter
 	err := parallel(ctx, len(weather), workers, func(i int) {
-		outputs[i] = s.at(weather[i], left, arrays[i*n:(i+1)*n:(i+1)*n])
+		outputs[i] = s.at(weather[i], left, arrays[i*n:(i+1)*n:(i+1)*n], inputs[i*n:(i+1)*n:(i+1)*n])
 	})
 	if err != nil {
 		return nil, err
@@ -95,8 +109,9 @@ func (s System) RunParallel(ctx context.Context, weather []Weather, workers int)
 	return outputs, nil
 }
 
-func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
-	out := Output{Sun: SunAt(w.Time, s.Place, AirAt(s.Place.Altitude, w.Air)), Arrays: arrays}
+func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) Output {
+	air := AirAt(s.Place.Altitude, w.Air)
+	out := Output{Sun: SunAt(w.Time, s.Place, air), Arrays: arrays}
 	extraterrestrial := Extraterrestrial(w.Time)
 	for i, a := range s.Arrays {
 		stand := a.Mount.Toward(out.Sun, a.Rows)
@@ -109,15 +124,19 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 		// side gives the light on a side of the panels, and what of it reaches the
 		// cells. The tilt is from the ground.
 		side := func(panel Panel, tilt float64) (light PanelIrradiance, inside float64) {
-			sky := panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky)
+			diffuse := panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky)
 			light = PanelIrradiance{
 				Direct: math.Max(w.Light.Direct*panel.Facing(out.Sun), 0) * (1 - shaded),
 				// The bright sky around the sun is hidden together with the sun.
-				Sky:    math.Max(sky.AroundSun*(1-shaded)+(sky.Total-sky.AroundSun)*a.Rows.skyLeft(tilt), 0),
+				Sky:    math.Max(diffuse.AroundSun*(1-shaded)+(diffuse.Total-diffuse.AroundSun)*a.Rows.skyLeft(tilt), 0),
 				Ground: ground * a.Rows.skyView(180-tilt),
 			}
 			through := a.Cover.Transmits(panel.AngleOfIncidence(out.Sun)) * (1 - a.Rows.Blocked(shaded))
-			return light, light.Direct*through + light.Diffuse()
+			sky, ground := 1.0, 1.0
+			if cover, both := a.Cover.(DiffuseCover); both {
+				sky, ground = cover.TransmitsDiffuse(panel.Tilt)
+			}
+			return light, light.Direct*through + light.Sky*sky + light.Ground*ground
 		}
 		tilt := a.Rows.tilt(stand)
 		light, inside := side(stand.Panel, tilt)
@@ -130,11 +149,16 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 			warming += back.Total() * use
 		}
 		warmth := a.Heating.CellTemperature(warming, w.Air, w.Wind)
-		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, Back: back, CellIrradiance: inside, CellTemperature: warmth,
-			DC: a.Source.DC(inside, warmth) * left}
-		out.DC += arrays[i].DC
+		if a.Spectrum != nil {
+			inside *= a.Spectrum.Factor(AbsoluteAirMass(AirMass(out.Sun.ApparentZenith), air.Pressure), w.Water)
+		}
+		inputs[i] = a.Source.DC(inside, warmth)
+		inputs[i].Power *= left
+		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, Back: back,
+			CellIrradiance: inside, CellTemperature: warmth, DC: inputs[i].Power, Voltage: inputs[i].Voltage}
+		out.DC += inputs[i].Power
 	}
-	out.AC = s.Inverter.AC(out.DC)
+	out.AC = s.Inverter.AC(inputs)
 	return out
 }
 
@@ -143,9 +167,11 @@ func (s System) Validate() error {
 	errs := []error{
 		within("latitude", s.Place.Latitude, -90, 90), within("longitude", s.Place.Longitude, -180, 180),
 		within("altitude", s.Place.Altitude, -500, 9000), within("albedo", s.Albedo, 0, 1),
-		above("DC limit of the inverter", s.Inverter.DCLimit),
-		above("nominal efficiency of the inverter", s.Inverter.Nominal),
-		above("reference efficiency of the inverter", s.Inverter.Reference),
+	}
+	if s.Inverter == nil {
+		errs = append(errs, errors.New("no inverter"))
+	} else {
+		errs = append(errs, s.Inverter.Validate())
 	}
 	if !s.Sky.known() {
 		errs = append(errs, fmt.Errorf("%s is not a sky model", s.Sky))
@@ -159,6 +185,10 @@ func (s System) Validate() error {
 	for i, a := range s.Arrays {
 		if err := a.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("array %d: %w", i, err))
+		}
+		_, needed := s.Inverter.(interface{ needsVoltage() })
+		if _, unknown := a.Source.(interface{ noVoltage() }); needed && unknown {
+			errs = append(errs, fmt.Errorf("array %d: the inverter needs a source that knows the voltage", i))
 		}
 	}
 	return errors.Join(errs...)
@@ -180,8 +210,14 @@ func (a Array) Validate() error {
 	} else {
 		errs = append(errs, a.Source.Validate())
 	}
+	if a.Spectrum != nil {
+		errs = append(errs, a.Spectrum.Validate())
+	}
 	if a.Cover == nil {
 		errs = append(errs, errors.New("no cover"))
+	}
+	if cover, checks := a.Cover.(interface{ Validate() error }); checks {
+		errs = append(errs, cover.Validate())
 	}
 	if a.Heating == nil {
 		errs = append(errs, errors.New("no heating model"))
@@ -195,5 +231,6 @@ func (w Weather) validate() error {
 	}
 	return errors.Join(within("global irradiance", w.Light.Global, 0, 2000),
 		within("direct irradiance", w.Light.Direct, 0, 2000), within("diffuse irradiance", w.Light.Diffuse, 0, 2000),
-		within("air temperature", w.Air, -100, 70), within("wind", w.Wind, 0, 150))
+		within("air temperature", w.Air, -100, 70), within("wind", w.Wind, 0, 150),
+		within("water in the air", w.Water, 0, 20))
 }

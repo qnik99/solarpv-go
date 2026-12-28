@@ -63,11 +63,12 @@ func TestRunRefusesWrongValues(t *testing.T) {
 		"no arrays":                    func(s *System, _ *Weather) { s.Arrays = nil },
 		"tilt":                         func(s *System, _ *Weather) { s.Arrays[0].Mount = Panel{Tilt: math.NaN()} },
 		"temperature coefficient":      func(s *System, _ *Weather) { s.Arrays[0].Source = Rated{Power: 9000, Temperature: -0.35} },
+		"no inverter":                  func(s *System, _ *Weather) { s.Inverter = nil },
 		"no mount":                     func(s *System, _ *Weather) { s.Arrays[0].Mount = nil },
 		"no source":                    func(s *System, _ *Weather) { s.Arrays[0].Source = nil },
 		"no cover":                     func(s *System, _ *Weather) { s.Arrays[0].Cover = nil },
 		"no heating model":             func(s *System, _ *Weather) { s.Arrays[0].Heating = nil },
-		"DC limit":                     func(s *System, _ *Weather) { s.Inverter = Inverter{} },
+		"DC limit":                     func(s *System, _ *Weather) { s.Inverter = RatedInverter{} },
 		"weather 1: no time":           func(_ *System, w *Weather) { w.Time = time.Time{} },
 		"weather 1: global irradiance": func(_ *System, w *Weather) { w.Light.Global = math.NaN() },
 		"weather 1: wind":              func(_ *System, w *Weather) { w.Wind = -1 },
@@ -81,7 +82,7 @@ func TestRunRefusesWrongValues(t *testing.T) {
 }
 
 func TestInverterForAC(t *testing.T) {
-	if power := InverterForAC(5000).AC(20000); math.Abs(power-5000) > 1e-9 {
+	if power := InverterForAC(5000).AC([]DC{{Power: 20000}}); math.Abs(power-5000) > 1e-9 {
 		t.Errorf("an inverter of 5000 W gives %g W", power)
 	}
 }

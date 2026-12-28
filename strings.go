@@ -74,8 +74,9 @@ func (s Strings) Operate(irradiance, cellTemperature float64) Point {
 }
 
 // DC implements [Source].
-func (s Strings) DC(irradiance, cellTemperature float64) float64 {
-	return s.Operate(irradiance, cellTemperature).Power()
+func (s Strings) DC(irradiance, cellTemperature float64) DC {
+	point := s.Operate(irradiance, cellTemperature)
+	return DC{Power: point.Power(), Voltage: point.Voltage}
 }
 
 // SeriesRange is how many modules a string can have at this input: enough for the
