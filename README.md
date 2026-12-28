@@ -102,5 +102,5 @@ python3 -m venv .venv && .venv/bin/pip install -r tools/reference/requirements.t
 
 ## Licence
 
-BSD-3-Clause, the licence of pvlib python, with its copyright notices. See
-[LICENSE](LICENSE).
+BSD-3-Clause, the licence of pvlib python. The code is converted from pvlib, so
+[LICENSE](LICENSE) keeps its three copyright notices of 2013, 2014 and 2023.
