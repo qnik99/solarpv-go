@@ -7,6 +7,7 @@
 It writes testdata/*.csv. The inputs are always the same (fixed random seed). The names of some of the later tables
 make only those, for example: generate.py tracker rows
 """
+import os
 import pathlib
 import sys
 from unittest import mock
@@ -14,7 +15,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pvlib
-from pvlib import (albedo, atmosphere, clearsky, iam, inverter, irradiance, pvarray, pvsystem, shading, snow, soiling, solarposition, spectrum,
+from pvlib import (albedo, atmosphere, clearsky, iam, inverter, iotools, irradiance, pvarray, pvsystem, shading, snow, soiling, solarposition, spectrum,
                    temperature, tracking, transformer)
 from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
@@ -631,13 +632,35 @@ def mixed():
     write("mixed", **dict(zip(names + "power low high limited".split(), zip(*rows))))
 
 
+def files():
+    """The head, two winter days, a summer day and the last day of weather files. The PVGIS files come from the tests of pvlib (its source)."""
+    if "PVLIB_TESTS" not in os.environ:
+        print("files: skipped, PVLIB_TESTS is not set to the tests in the source of pvlib")
+        return
+    data, tests = MODULES.parent, pathlib.Path(os.environ["PVLIB_TESTS"]) / "data"
+    typical = "tmy_45.000_8.000_2005_2023"
+    for name, source, head in (("typical.tmy3", data / "723170TYA.CSV", 2), ("cold.tmy3", data / "703165TY.csv", 2), ("typical.epw", tests / f"{typical}.epw", 8),
+                               ("typical.pvgis", tests / f"{typical}.csv", 18)):
+        lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+        hours, rest = lines[head:head + 8760], lines[head + 8760:]
+        chosen = hours[:48] + hours[4968:4992] + hours[-24:]
+        (OUT / name).write_text("\n".join(lines[:head] + chosen + rest) + "\n", encoding="utf-8")
+        table = iotools.read_epw(OUT / name)[0] if name.endswith("epw") else iotools.read_tmy3(OUT / name)[0] if name.endswith("tmy3") else iotools.read_pvgis_tmy(source)[0]
+        if name.endswith("pvgis"):
+            table = pd.concat([table.iloc[:48], table.iloc[4968:4992], table.iloc[-24:]])
+        infrared = next((table[c] for c in ("ghi_infrared", "IR(h)") if c in table), np.zeros(len(table)))
+        write(name.replace(".", "_"), unix=table.index.as_unit("s").asi8, ghi=table["ghi"], dni=table["dni"], dhi=table["dhi"], air=table["temp_air"], wind=table["wind_speed"],
+              infrared=infrared, water=table.get("precipitable_water", np.zeros(len(table))), humidity=table["relative_humidity"],
+              albedo=table.get("albedo", np.zeros(len(table))), rain=table.get("Lprecip depth (mm)", np.zeros(len(table))))
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, mixed)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, mixed, files)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

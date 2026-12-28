@@ -96,10 +96,20 @@ shade meets. `Back.Share` is the bifaciality of the data sheet. For sloping grou
 **The time matters.** The sun is calculated for the exact moment. Hourly weather is
 usually the mean of an hour, so use the middle of that hour as its time.
 
+**Weather files.** `ReadEPW`, `ReadTMY3` and `ReadPVGIS` read typical years. They set the
+time to the moment that belongs to the light:
+
+```go
+file, err := solarpv.ReadEPW(from) // any io.Reader
+system.Place = file.Place
+outputs, err := system.Run(file.InYear(2027).Weather)
+```
+
 ## Models
 
 | Step | Models | In pvlib |
 |---|---|---|
+| Weather files | EPW, TMY3, typical years of PVGIS (CSV and EPW) | `iotools` |
 | Position of the sun | Solar position algorithm of NREL | `solarposition.spa_python` |
 | Light above the atmosphere | Spencer | `irradiance.get_extra_radiation` |
 | Sunrise, noon and sunset | The same algorithm, solved for the horizon | `solarposition.sun_rise_set_transit_spa` |
@@ -194,6 +204,7 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
   agrees with light that is followed in small steps.
 - **Snow, dirt and heat:** series of 30 to 100 days and 500 random moments agree with pvlib,
   as do the two efficiency models and the transformer.
+- **Weather files:** four files of four formats give the values that pvlib reads.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
 - **Whole systems:** four systems on four latitudes, and one with strings, agree with
@@ -230,6 +241,10 @@ fit a real plant. No measurements were compared.
   pvlib's own model for double-sided panels also give 7.7%.
 - At night a tracker stands flat, and a `SandiaInverter` takes its night power from the
   grid. pvlib gives "not a number".
+- In the EPW files of PVGIS, the light is from one moment of each hour, and the hours of the
+  sample file are in universal time although its header names another zone. pvlib gives
+  the start of the hour in the zone of the header, 1 hour and 11 minutes too early for the
+  light there. `ReadEPW` takes the moment from the file and the zone that fits the sun.
 - Where sunrise or sunset is on another date in universal time, pvlib takes the sun of a
   wrong day. At 49 degrees north in eastern Asia that is about 2 minutes.
 - `SplitSeries` also gives a result for a single moment. pvlib's `dirint` needs an option
