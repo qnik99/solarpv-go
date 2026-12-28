@@ -30,6 +30,8 @@ type System struct {
 	Arrays   []Array
 	Losses   Losses // on the DC side
 	Inverter Inverter
+	// Transformer stands after the inverter. It can be left out.
+	Transformer Transformer
 }
 
 // Weather is the weather at one moment. For a value that is the mean of an hour,
@@ -40,6 +42,12 @@ type Weather struct {
 	Air   float64 // °C
 	Wind  float64 // m/s
 	Water float64 // cm of water in the air above the place, only for a [WaterSpectrum]
+
+	// These can stay 0.
+	Infrared float64 // W/m² that the sky sends down, only for [SkyHeating]
+	Albedo   float64 // share that the ground reflects now, for example 0.65 with snow
+	Dirt     float64 // share of the light that dirt takes, from [SettlingDirt] or [SteadyDirt]
+	Snow     float64 // share of the DC power that snow takes, from [SnowLoss]
 }
 
 // Output is what a system does at one moment.
@@ -113,6 +121,10 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 	air := AirAt(s.Place.Altitude, w.Air)
 	out := Output{Sun: SunAt(w.Time, s.Place, air), Arrays: arrays}
 	extraterrestrial := Extraterrestrial(w.Time)
+	albedo := s.Albedo
+	if w.Albedo > 0 {
+		albedo = w.Albedo
+	}
 	for i, a := range s.Arrays {
 		stand := a.Mount.Toward(out.Sun, a.Rows)
 		hidden := a.Horizon.Hides(out.Sun)
@@ -120,7 +132,7 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 		if hidden {
 			shaded = 1
 		}
-		ground := s.Albedo * a.Rows.groundLight(out.Sun, stand, w.Light, hidden)
+		ground := albedo * a.Rows.groundLight(out.Sun, stand, w.Light, hidden)
 		// side gives the light on a side of the panels, and what of it reaches the
 		// cells. The tilt is from the ground.
 		side := func(panel Panel, tilt float64) (light PanelIrradiance, inside float64) {
@@ -149,16 +161,20 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 			warming += back.Total() * use
 		}
 		warmth := a.Heating.CellTemperature(warming, w.Air, w.Wind)
+		if sky, cools := a.Heating.(SkyHeating); cools && w.Infrared > 0 {
+			warmth = sky.CellTemperatureUnder(warming, w.Air, w.Wind, w.Infrared)
+		}
+		inside *= 1 - w.Dirt
 		if a.Spectrum != nil {
 			inside *= a.Spectrum.Factor(AbsoluteAirMass(AirMass(out.Sun.ApparentZenith), air.Pressure), w.Water)
 		}
 		inputs[i] = a.Source.DC(inside, warmth)
-		inputs[i].Power *= left
+		inputs[i].Power *= left * (1 - w.Snow)
 		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, Back: back,
 			CellIrradiance: inside, CellTemperature: warmth, DC: inputs[i].Power, Voltage: inputs[i].Voltage}
 		out.DC += inputs[i].Power
 	}
-	out.AC = s.Inverter.AC(inputs)
+	out.AC = s.Transformer.Out(s.Inverter.AC(inputs))
 	return out
 }
 
@@ -166,7 +182,7 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 func (s System) Validate() error {
 	errs := []error{
 		within("latitude", s.Place.Latitude, -90, 90), within("longitude", s.Place.Longitude, -180, 180),
-		within("altitude", s.Place.Altitude, -500, 9000), within("albedo", s.Albedo, 0, 1),
+		within("altitude", s.Place.Altitude, -500, 9000), within("albedo", s.Albedo, 0, 1), s.Transformer.validate(),
 	}
 	if s.Inverter == nil {
 		errs = append(errs, errors.New("no inverter"))
@@ -219,6 +235,9 @@ func (a Array) Validate() error {
 	if cover, checks := a.Cover.(interface{ Validate() error }); checks {
 		errs = append(errs, cover.Validate())
 	}
+	if heating, checks := a.Heating.(interface{ Validate() error }); checks {
+		errs = append(errs, heating.Validate())
+	}
 	if a.Heating == nil {
 		errs = append(errs, errors.New("no heating model"))
 	}
@@ -232,5 +251,6 @@ func (w Weather) validate() error {
 	return errors.Join(within("global irradiance", w.Light.Global, 0, 2000),
 		within("direct irradiance", w.Light.Direct, 0, 2000), within("diffuse irradiance", w.Light.Diffuse, 0, 2000),
 		within("air temperature", w.Air, -100, 70), within("wind", w.Wind, 0, 150),
-		within("water in the air", w.Water, 0, 20))
+		within("water in the air", w.Water, 0, 20), within("infrared light", w.Infrared, 0, 1000),
+		within("albedo", w.Albedo, 0, 1), within("dirt", w.Dirt, 0, 1), within("snow", w.Snow, 0, 1))
 }

@@ -97,17 +97,24 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz, Sandia, Schlick, measured | `iam` |
 | Reflection of diffuse light | Marion, for any cover | `iam.marion_diffuse` |
 | Colours of the light | Sandia, First Solar | `spectrum.spectral_factor_*` |
-| Cell temperature | Sandia, Faiman, PVsyst, Ross | `temperature` |
+| Cell temperature | Sandia, Faiman, Faiman with heat to a cold sky, PVsyst, Ross, SAM for roofs | `temperature` |
+| Cells that store heat | Prilliman for short steps, Fuentes | `temperature.prilliman`, `temperature.fuentes` |
+| Wind at another height | Power law | `atmosphere.windspeed_powerlaw` |
+| Snow on the panels | NREL (Marion) with sliding, Townsend for months | `snow` |
+| Dirt on the panels | HSU (Coello and Boyle), Kimber | `soiling` |
 | Voltage and current of a module | Single diode: De Soto, CEC, PVsyst | `pvsystem.calcparams_*`, `pvsystem.singlediode` |
 | Module by measurements | Sandia (SAPM) | `pvsystem.sapm` |
 | Module from a data sheet | De Soto | `ivtools.sdm.fit_desoto` |
 | DC power, losses, inverter | PVWatts version 5, low light by Marion | `pvsystem`, `inverter` |
+| DC power by efficiency | Huld (as in PVGIS), ADR | `pvarray` |
+| Transformer | Losses with and without load | `transformer.simple_efficiency` |
+| Light from the ground | The same all year, or by moment, for example with snow; lakes | `albedo.inland_water_dvoracek` |
 | Inverter with a curve for each voltage | Sandia, with one or more trackers | `inverter.sandia`, `inverter.sandia_multi` |
 
 **Not included:** shade that covers only a part of an array (a chimney or a near
-tree), the lighter shade of the first and last row, trackers with two axes, snow,
-dirt or ageing over time, the extra losses of thin film in PVsyst, the world map of
-turbidity and weather downloads.
+tree), the lighter shade of the first and last row, trackers with two axes, ageing
+over time, the extra losses of thin film in PVsyst, the world map of turbidity and
+weather downloads.
 
 ## Many goroutines
 
@@ -116,6 +123,8 @@ turbidity and weather downloads.
 - Many goroutines can run one `System`, as long as none of them changes it.
 - `RunParallel` spreads one calculation over several goroutines, gives exactly the
   same results as `Run`, and stops when its context ends.
+- Snow, dirt and stored heat depend on the moments before. Those functions take a whole
+  series, and their results go into `Weather` for `Run`.
 - A `Mount`, `Source`, `Cover`, `Heating`, `Spectrum` or `Inverter` of your own must be safe to share too.
 
 ## Speed
@@ -159,6 +168,8 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
 - **Light and sunrise:** 600 clear skies, 800 split moments, a series of 60 days and 300
   sensors agree with pvlib. Sunrise and sunset agree to 2 seconds up to 60 degrees of
   latitude. Closer to the poles, the sun is checked to be at the horizon.
+- **Snow, dirt and heat:** series of 30 to 100 days and 500 random moments agree with pvlib,
+  as do the two efficiency models and the transformer.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
 - **Whole systems:** four systems on four latitudes, and one with strings, agree with
@@ -199,6 +210,9 @@ fit a real plant. No measurements were compared.
   wrong day. At 49 degrees north in eastern Asia that is about 2 minutes.
 - `SplitSeries` also gives a result for a single moment. pvlib's `dirint` needs an option
   for that.
+- `SnowSlide`, `SettlingDirt` and `SteadyDirt` give shares that go into `Weather` as `Snow`
+  and `Dirt`. pvlib's `ModelChain` has no place for them. All arrays of a system get the
+  same.
 - pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
   check.
 - pvlib has no tracking range or current limit of the inverter for strings. `Input` is
