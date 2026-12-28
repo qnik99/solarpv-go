@@ -14,7 +14,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pvlib
-from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, shading, solarposition, spectrum, temperature, tracking
+from pvlib import atmosphere, clearsky, iam, inverter, irradiance, pvsystem, shading, solarposition, spectrum, temperature, tracking
 from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
@@ -447,13 +447,98 @@ def colours():
     write("spectrum", **c)
 
 
+def clear():
+    """Skies without clouds."""
+    n = 600
+    c = dict(zenith=mixed(0, 95, n, 0, 85, 89.9, 90, 90.01), altitude=random.uniform(-100, 4500, n), turbidity=random.uniform(1.5, 8, n),
+             extra=random.uniform(1320, 1415, n), water=random.uniform(0.1, 8, n), depth=mixed(0.0, 0.5, n, 0, 0.02), exponent=random.uniform(0.3, 2, n),
+             albedo=random.uniform(0, 0.9, n))
+    pressure = atmosphere.alt2pres(c["altitude"])
+    airmass = atmosphere.get_relative_airmass(c["zenith"])
+    absolute = atmosphere.get_absolute_airmass(airmass, pressure)
+    depth = {w: atmosphere.angstrom_aod_at_lambda(c["depth"], 500, c["exponent"], w) for w in (380, 500, 700)}
+    results = dict(
+        ineichen=clearsky.ineichen(c["zenith"], absolute, c["turbidity"], c["altitude"], c["extra"]),
+        solis=clearsky.simplified_solis(90 - c["zenith"], depth[700], c["water"], pressure, c["extra"]),
+        bird=clearsky.bird(c["zenith"], airmass, depth[380], depth[500], c["water"], pressure=pressure, dni_extra=c["extra"], albedo=c["albedo"]))
+    c["pressure"] = pressure
+    for name, light in results.items():
+        for part in ("ghi", "dni", "dhi"):
+            c[f"{name}_{part}"] = light[part]
+    c["haurwitz"] = clearsky.haurwitz(pd.Series(c["zenith"]))["ghi"]
+    c["mass"] = random.uniform(0.7, 10, n)
+    c["linke"] = atmosphere.kasten96_lt(c["mass"], c["water"], atmosphere.bird_hulstrom80_aod_bb(depth[380], depth[500]))
+    write("clear", **c)
+
+    # The turbidity of Madrid in the world map of pvlib, for each month and then for days.
+    times = pd.date_range("2027-01-01 07:00", "2028-12-31 07:00", freq="D", tz="UTC")
+    monthly = clearsky.lookup_linke_turbidity(pd.DatetimeIndex([f"2027-{m:02d}-10" for m in range(1, 13)]), 40.4, -3.7, interp_turbidity=False)
+    write("turbidity_months", turbidity=monthly)
+    write("turbidity", unix=times.as_unit("s").asi8, turbidity=clearsky.lookup_linke_turbidity(times, 40.4, -3.7))
+
+
+def sunrise():
+    n = 800
+    days = pd.DatetimeIndex(pd.Timestamp("2000-01-01", tz="UTC") + pd.to_timedelta(random.integers(0, 365 * 60, n), unit="D"))
+    latitude = mixed(-89, 89, n, 0, 23.4, 66)
+    c = dict(unix=days.as_unit("s").asi8, latitude=latitude, longitude=random.uniform(-170, 170, n), sunrise=[], noon=[], sunset=[])
+    for day, lat, lon in zip(days, c["latitude"], c["longitude"]):
+        row = solarposition.sun_rise_set_transit_spa(pd.DatetimeIndex([day]), lat, lon, delta_t=67.0).iloc[0]
+        for name, key in (("sunrise", "sunrise"), ("noon", "transit"), ("sunset", "sunset")):
+            c[name].append(np.nan if pd.isna(row[key]) else row[key].timestamp())
+    write("sunrise", **c)
+
+
+def splits():
+    """More ways to split the global light."""
+    n = 800
+    ghi, zenith = mixed(0, 1300, n, 0, 0), mixed(0, 95, n, 0, 87, 87.01, 90)
+    times = pd.DatetimeIndex(pd.Timestamp("2027-01-01", tz="UTC") + pd.to_timedelta(random.integers(0, 8760, n), unit="h"))
+    c = dict(unix=times.as_unit("s").asi8, ghi=ghi, zenith=zenith, extra=irradiance.get_extra_radiation(times))
+    for name in ("erbs_driesse", "orgill_hollands", "boland", "louche"):
+        light = getattr(irradiance, name)(ghi, zenith, times)
+        c[f"{name}_dni"], c[f"{name}_dhi"] = light["dni"].to_numpy(), light["dhi"].to_numpy()
+    c["disc_dni"] = irradiance.disc(ghi, zenith, times, pressure=93000.0)["dni"].to_numpy()
+    write("splits", **c)
+
+    # Series of days with clouds that come and go.
+    location = Location(52.2, 21.0)
+    times = pd.date_range("2027-03-01 00:30", periods=60 * 24, freq="h", tz="UTC")
+    zenith = location.get_solarposition(times)["zenith"]
+    ghi = clearsky.haurwitz(zenith)["ghi"] * random.uniform(0.05, 1.2, len(times)).round(random.integers(1, 3))
+    dew = pd.Series(random.uniform(-15, 28, len(times)), index=times)
+    write("series", unix=times.as_unit("s").asi8, ghi=ghi, zenith=zenith, dew=dew,
+          dni_alone=irradiance.dirint(ghi, zenith, times, pressure=99000.0, use_delta_kt_prime=False),
+          dni=irradiance.dirint(ghi, zenith, times, pressure=99000.0), dni_dew=irradiance.dirint(ghi, zenith, times, pressure=99000.0, temp_dew=dew))
+
+
+def sensor():
+    """The smooth sky model of Perez and Driesse, and the way back from a sensor on a panel."""
+    n = 1200
+    c = dict(zenith=mixed(0, 100, n, 0, 85, 89.99, 90, 90.01), sun_azimuth=random.uniform(0, 360, n), tilt=mixed(0, 180, n, 0, 90, 180),
+             azimuth=random.uniform(0, 360, n), dhi=mixed(0.0, 500, n, 0), dni=mixed(0, 1000, n, *([0] * 100)), extra=random.uniform(1320, 1415, n))
+    c["dhi"] = np.where(random.random(n) < 0.5, c["dhi"] * 0.1, c["dhi"])
+    sky = irradiance.perez_driesse(c["tilt"], c["azimuth"], c["dhi"], c["dni"], c["extra"], c["zenith"], c["sun_azimuth"], return_components=True)
+    c.update(total=sky["poa_sky_diffuse"], even=sky["poa_isotropic"], around=sky["poa_circumsolar"], horizon=sky["poa_horizon"])
+    write("smooth", **c)
+
+    n = 300
+    c = dict(zenith=random.uniform(0, 80, n), sun_azimuth=random.uniform(90, 270, n), tilt=random.uniform(0, 60, n), azimuth=random.uniform(90, 270, n),
+             ghi=random.uniform(5, 1000, n), extra=random.uniform(1320, 1415, n), albedo=random.uniform(0, 0.6, n))
+    c["ghi"] = np.minimum(c["ghi"], c["extra"] * np.cos(np.radians(c["zenith"])))
+    airmass = atmosphere.get_relative_airmass(c["zenith"])
+    c["measured"] = irradiance._poa_from_ghi(c["tilt"], c["azimuth"], c["zenith"], c["sun_azimuth"], c["ghi"], c["extra"], airmass, c["albedo"])
+    c["found"] = irradiance.ghi_from_poa_driesse_2023(c["tilt"], c["azimuth"], c["zenith"], c["sun_azimuth"], c["measured"], c["extra"], airmass, c["albedo"], xtol=1e-7)
+    write("sensor", **c)
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

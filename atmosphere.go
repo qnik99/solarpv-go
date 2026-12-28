@@ -24,29 +24,3 @@ func AirMass(apparentZenith float64) float64 {
 func AbsoluteAirMass(airMass, pressure float64) float64 {
 	return airMass * pressure / StandardPressure
 }
-
-// ClearnessIndex is the share of the extraterrestrial irradiance that reaches a
-// horizontal surface, from 0 to 1.
-func ClearnessIndex(global, zenith, extraterrestrial float64) float64 {
-	return math.Min(math.Max(global/(extraterrestrial*math.Max(cosd(zenith), 0.065)), 0), 1)
-}
-
-// SplitGlobal estimates the direct and diffuse parts of a global horizontal
-// irradiance by the model of Erbs, Klein and Duffie (1982). Above a zenith of 87
-// degrees all light counts as diffuse.
-func SplitGlobal(global, zenith, extraterrestrial float64) Sunlight {
-	k := ClearnessIndex(global, zenith, extraterrestrial)
-	share := 1 - 0.09*k
-	switch {
-	case k > 0.8:
-		share = 0.165
-	case k > 0.22:
-		share = 0.9511 - 0.1604*k + 4.388*k*k - 16.638*k*k*k + 12.336*k*k*k*k
-	}
-	diffuse := share * global
-	direct := (global - diffuse) / cosd(zenith)
-	if zenith > 87 || global < 0 || direct < 0 {
-		return Sunlight{Global: global, Diffuse: global}
-	}
-	return Sunlight{Global: global, Direct: direct, Diffuse: diffuse}
-}
