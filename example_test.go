@@ -36,6 +36,21 @@ func ExampleSystem_Run() {
 	// Output: 953 W/m² on the panel, cells at 49 °C, 7222 W
 }
 
+func ExampleYield() {
+	// System.Yield gives this for a real system and the weather of a usual year.
+	plant := solarpv.Yield{Uncertainty: solarpv.UsualUncertainty()}
+	for year := range 25 {
+		plant.Energy = append(plant.Energy, 10_000*(1-0.006*(float64(year)+0.5))) // kWh
+	}
+	fmt.Printf("first year: %.0f kWh expected, %.0f kWh in 9 of 10 cases\n", plant.InYear(1, 50), plant.InYear(1, 90))
+	fmt.Printf("last year: %.0f kWh expected, %.0f kWh in 9 of 10 cases\n", plant.InYear(25, 50), plant.InYear(25, 90))
+	fmt.Printf("25 years: %.0f MWh expected, %.0f MWh in 9 of 10 cases\n", plant.Total(25, 50)/1000, plant.Total(25, 90)/1000)
+	// Output:
+	// first year: 9970 kWh expected, 9092 kWh in 9 of 10 cases
+	// last year: 8530 kWh expected, 6556 kWh in 9 of 10 cases
+	// 25 years: 231 MWh expected, 204 MWh in 9 of 10 cases
+}
+
 func ExampleInput_SeriesRange() {
 	module, err := solarpv.FitDatasheet(solarpv.Datasheet{
 		MaxPower:      solarpv.Point{Voltage: 44.8, Current: 13.62},
