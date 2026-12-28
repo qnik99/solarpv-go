@@ -70,6 +70,25 @@ array := solarpv.Array{
 }
 ```
 
+`SunTracker` follows the sun with two axes, alone or in a field in which the trackers
+shade each other.
+
+**A chimney or a tree.** `Near` shades single cells of a fixed array. `Strings` then find
+the best point of the whole circuit with its bypass diodes:
+
+```go
+array.Near = solarpv.Near{
+	Layout: solarpv.Layout{Across: 8, Up: 3, Width: 1.05, Height: 1.7, Groups: 3},
+	Obstacles: []solarpv.Obstacle{ // in m from the middle of the array
+		solarpv.Box{East: 1, North: -1, Bottom: -1, Top: 1.8, Width: 0.8, Depth: 0.8},
+		solarpv.Post{East: -6, North: -5, Bottom: -4, Top: 7, Radius: 2, Through: 0.3}, // a tree
+	},
+}
+```
+
+A little shade costs much: on one made-up roof, a chimney that took 5% of the light took
+22% of the DC energy.
+
 `Rows.Cover` is the width of the panels of a row divided by the distance from row to
 row. The two numbers of blocks say how many groups of cells with a bypass diode the
 shade meets. `Back.Share` is the bifaciality of the data sheet. For sloping ground, `Ground.Along` gives the angles.
@@ -91,6 +110,9 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Air mass | Kasten and Young | `atmosphere.get_relative_airmass` |
 | Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez, Perez-Driesse | `irradiance.get_sky_diffuse` |
 | Trackers with one axis | With and without turning back, on flat or sloping ground | `tracking.singleaxis` |
+| Trackers with two axes | Exact shade in a field of equal trackers | none |
+| Shade of near things | Cell groups with bypass diodes, solved as one circuit | none |
+| Resistance of the cables | As a part of the circuit | `pvsystem.dc_ohmic_losses` |
 | Shade of the next row on direct light | Anderson and Jensen, with blocks by Martínez-Moreno | `shading.shaded_fraction1d`, `shading.direct_martinez` |
 | Light of the sky and the ground between rows | Exact geometry for endless even rows | `bifacial.infinite_sheds` |
 | Light on the back of double-sided panels | The same geometry, with any of the sky models | `bifacial.infinite_sheds` |
@@ -111,10 +133,9 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Light from the ground | The same all year, or by moment, for example with snow; lakes | `albedo.inland_water_dvoracek` |
 | Inverter with a curve for each voltage | Sandia, with one or more trackers | `inverter.sandia`, `inverter.sandia_multi` |
 
-**Not included:** shade that covers only a part of an array (a chimney or a near
-tree), the lighter shade of the first and last row, trackers with two axes, ageing
-over time, the extra losses of thin film in PVsyst, the world map of turbidity and
-weather downloads.
+**Not included:** the lighter shade of the first and last row, ageing over time, the
+extra losses of thin film in PVsyst, the world map of turbidity and weather
+downloads.
 
 ## Many goroutines
 
@@ -168,6 +189,9 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
 - **Light and sunrise:** 600 clear skies, 800 split moments, a series of 60 days and 300
   sensors agree with pvlib. Sunrise and sunset agree to 2 seconds up to 60 degrees of
   latitude. Closer to the poles, the sun is checked to be at the horizon.
+- **Shade on a part of an array:** 200 circuits with up to 60 modules agree with the sum of
+  pvlib's diode curves to 0.0002% of the power. The shade of near things and of trackers
+  agrees with light that is followed in small steps.
 - **Snow, dirt and heat:** series of 30 to 100 days and 500 random moments agree with pvlib,
   as do the two efficiency models and the transformer.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
@@ -213,6 +237,9 @@ fit a real plant. No measurements were compared.
 - `SnowSlide`, `SettlingDirt` and `SteadyDirt` give shares that go into `Weather` as `Snow`
   and `Dirt`. pvlib's `ModelChain` has no place for them. All arrays of a system get the
   same.
+- pvlib has no trackers with two axes and no near things. `SunTracker` and `Near` are
+  additions. The sky light that near things and other trackers hide is not counted, and
+  the inverter is taken to find the best of several maxima, which not every one does.
 - pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
   check.
 - pvlib has no tracking range or current limit of the inverter for strings. `Input` is

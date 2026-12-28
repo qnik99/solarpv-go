@@ -594,13 +594,50 @@ def heat():
                                    surface_tilt=60, module_width=1.0, module_length=1.7))
 
 
+def mixed():
+    """Strings whose cell groups get different light. pvlib has only the diode, so the strings are added up here on fine grids."""
+    modules = pvsystem.retrieve_sam(path=str(OUT / "modules.csv"))
+    rows = []
+    for i in range(200):
+        number = int(random.integers(modules.shape[1]))
+        m = modules.iloc[:, number]
+        series, parallel, cell = int(random.integers(2, 21)), int(random.integers(1, 4)), random.uniform(-10, 70)
+        full = random.uniform(300, 1100)
+        light = [full, full * random.uniform(0.4, 0.8), full * random.uniform(0.05, 0.3), 0.0]
+        diodes = [pvsystem.calcparams_cec(max(e, 1e-9), cell, m["alpha_sc"], m["a_ref"], m["I_L_ref"], m["I_o_ref"], m["R_sh_ref"], m["R_s"], m["Adjust"])
+                  for e in light]
+        cable = random.choice([0.0, random.uniform(0, 1.5)])
+        current = np.concatenate([np.linspace(0, diodes[0][0] * 1.02, 40001)])
+        group = []
+        for e, d in zip(light, diodes):
+            v = pvsystem.v_from_i(current, *d) / 3 if e > 0 else np.full_like(current, -0.5)
+            group.append(np.maximum(np.nan_to_num(v, nan=-0.5), -0.5))
+        counts, curves = [], []
+        for string in range(3):
+            left, count = series * 3, [0, 0, 0, 0]
+            if string < parallel:
+                for k in (1, 2, 3):
+                    count[k] = int(random.integers(0, left // 2 + 1)) * int(random.random() < 0.6)
+                    left -= count[k]
+                count[0] = left
+                curves.append(sum(c * g for c, g in zip(count, group)) - cable * current)
+            counts += count
+        voltage = np.linspace(0, max(c[0] for c in curves), 40001)
+        total = sum(np.interp(voltage, c[::-1], current[::-1], right=0.0) for c in curves)
+        power = voltage * total
+        limited = np.where((voltage >= 0.5 * voltage[-1]) & (voltage <= 0.7 * voltage[-1]), power, 0)
+        rows.append((number, cell, series, parallel, cable, *light, *counts, power.max(), 0.5 * voltage[-1], 0.7 * voltage[-1], limited.max()))
+    names = "module cell series parallel cable light0 light1 light2 light3".split() + [f"n{s}{k}" for s in range(3) for k in range(4)]
+    write("mixed", **dict(zip(names + "power low high limited".split(), zip(*rows))))
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, mixed)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

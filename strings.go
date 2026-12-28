@@ -11,6 +11,9 @@ type Strings struct {
 	Module   ModuleModel
 	Series   int // modules in each string
 	Parallel int // strings
+	// Cable is the resistance of the cables of one string, there and back, in Ω. See
+	// [CopperCable]. With it, [Losses] need no share for the wiring on the DC side.
+	Cable float64
 	// Input is the input of the inverter. Without one, the strings always give
 	// their maximum power.
 	Input Input
@@ -30,7 +33,7 @@ func (s Strings) Validate() error {
 		return errors.New("the strings have no module")
 	}
 	return errors.Join(s.Module.Validate(), above("modules in series", float64(s.Series)),
-		above("strings in parallel", float64(s.Parallel)), s.Input.Validate())
+		above("strings in parallel", float64(s.Parallel)), notBelow("resistance of the cables", s.Cable), s.Input.Validate())
 }
 
 // Validate reports every value that is impossible.
@@ -56,6 +59,7 @@ func (s Strings) Operate(irradiance, cellTemperature float64) Point {
 	}
 	module := s.Module.At(irradiance, cellTemperature)
 	series, parallel := float64(s.Series), float64(s.Parallel)
+	module.Series += s.Cable / series // the cable is one more resistance in series
 	point := module.MaxPower()
 	low, high := s.Input.TrackLow/series, s.Input.TrackHigh/series
 	switch {
@@ -77,6 +81,12 @@ func (s Strings) Operate(irradiance, cellTemperature float64) Point {
 func (s Strings) DC(irradiance, cellTemperature float64) DC {
 	point := s.Operate(irradiance, cellTemperature)
 	return DC{Power: point.Power(), Voltage: point.Voltage}
+}
+
+// CopperCable is the resistance in Ω of a copper cable, there and back, at a
+// temperature of the copper in °C. The length is one way in m, the area in mm².
+func CopperCable(length, area, temperature float64) float64 {
+	return 2 * length / area * 0.01724 * (1 + 0.00393*(temperature-20))
 }
 
 // SeriesRange is how many modules a string can have at this input: enough for the

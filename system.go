@@ -13,6 +13,7 @@ type Array struct {
 	Mount   Mount
 	Rows    Rows    // only for rows that can shade each other
 	Horizon Horizon // only when something hides the low sun
+	Near    Near    // only when something close shades a part of the array
 	Back    Back    // only for double-sided panels
 	Source  Source  // the modules of the whole array
 	Cover   Cover
@@ -129,13 +130,16 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 		stand := a.Mount.Toward(out.Sun, a.Rows)
 		hidden := a.Horizon.Hides(out.Sun)
 		shaded := a.Rows.Shaded(out.Sun, stand)
+		if tracker, two := a.Mount.(SunTracker); two {
+			shaded = tracker.Shaded(out.Sun, stand)
+		}
 		if hidden {
 			shaded = 1
 		}
 		ground := albedo * a.Rows.groundLight(out.Sun, stand, w.Light, hidden)
 		// side gives the light on a side of the panels, and what of it reaches the
 		// cells. The tilt is from the ground.
-		side := func(panel Panel, tilt float64) (light PanelIrradiance, inside float64) {
+		side := func(panel Panel, tilt, shaded float64) (light PanelIrradiance, inside float64) {
 			diffuse := panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky)
 			light = PanelIrradiance{
 				Direct: math.Max(w.Light.Direct*panel.Facing(out.Sun), 0) * (1 - shaded),
@@ -151,24 +155,52 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput, inputs []DC) O
 			return light, light.Direct*through + light.Sky*sky + light.Ground*ground
 		}
 		tilt := a.Rows.tilt(stand)
-		light, inside := side(stand.Panel, tilt)
+		light, inside := side(stand.Panel, tilt, shaded)
+		// The light of the darkest cells of each group, when something near shades some.
+		var lit []float64
+		mean := 1.0
+		if shaded < 1 {
+			lit, mean = a.Near.lit(out.Sun, stand.Panel)
+		}
+		if lit != nil {
+			none, dark := side(stand.Panel, tilt, 1)
+			mix := func(all, none float64) float64 { return none + (all-none)*mean }
+			light = PanelIrradiance{Direct: mix(light.Direct, none.Direct), Sky: mix(light.Sky, none.Sky), Ground: light.Ground}
+			for j, share := range lit {
+				lit[j] = dark + (inside-dark)*share
+			}
+			inside = mix(inside, dark)
+			shaded = 1 - (1-shaded)*mean
+		}
 		warming := light.Total()
 		var back PanelIrradiance
 		if use := a.Back.use(); use > 0 {
 			var behind float64
-			back, behind = side(Panel{Tilt: 180 - stand.Panel.Tilt, Azimuth: turn(stand.Panel.Azimuth + 180)}, 180-tilt)
+			back, behind = side(Panel{Tilt: 180 - stand.Panel.Tilt, Azimuth: turn(stand.Panel.Azimuth + 180)}, 180-tilt, shaded)
 			inside += behind * use
+			for j := range lit {
+				lit[j] += behind * use
+			}
 			warming += back.Total() * use
 		}
 		warmth := a.Heating.CellTemperature(warming, w.Air, w.Wind)
 		if sky, cools := a.Heating.(SkyHeating); cools && w.Infrared > 0 {
 			warmth = sky.CellTemperatureUnder(warming, w.Air, w.Wind, w.Infrared)
 		}
-		inside *= 1 - w.Dirt
+		keeps := 1 - w.Dirt
 		if a.Spectrum != nil {
-			inside *= a.Spectrum.Factor(AbsoluteAirMass(AirMass(out.Sun.ApparentZenith), air.Pressure), w.Water)
+			keeps *= a.Spectrum.Factor(AbsoluteAirMass(AirMass(out.Sun.ApparentZenith), air.Pressure), w.Water)
 		}
-		inputs[i] = a.Source.DC(inside, warmth)
+		inside *= keeps
+		if source, mixes := a.Source.(Strings); mixes && lit != nil {
+			for j := range lit {
+				lit[j] *= keeps
+			}
+			point := source.operateMixed(lit, a.Near.Layout.Groups, warmth)
+			inputs[i] = DC{Power: point.Power(), Voltage: point.Voltage}
+		} else {
+			inputs[i] = a.Source.DC(inside, warmth)
+		}
 		inputs[i].Power *= left * (1 - w.Snow)
 		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, Back: back,
 			CellIrradiance: inside, CellTemperature: warmth, DC: inputs[i].Power, Voltage: inputs[i].Voltage}
@@ -215,6 +247,19 @@ func (a Array) Validate() error {
 	errs := []error{a.Rows.Validate(), a.Horizon.Validate(), a.Back.Validate()}
 	if a.Back.Share > 0 && a.Rows.Cover == 0 {
 		errs = append(errs, errors.New("double-sided panels need the cover of the ground by the rows"))
+	}
+	if err := a.Near.Validate(); err != nil {
+		errs = append(errs, err)
+	} else if layout := a.Near.Layout; len(a.Near.Obstacles) > 0 {
+		if _, fixed := a.Mount.(Panel); !fixed {
+			errs = append(errs, errors.New("shade of near things needs a fixed panel"))
+		}
+		if s, is := a.Source.(Strings); is && layout.Across*layout.Up != s.Series*s.Parallel {
+			errs = append(errs, fmt.Errorf("the layout has %d modules and the strings %d", layout.Across*layout.Up, s.Series*s.Parallel))
+		}
+	}
+	if _, two := a.Mount.(SunTracker); two && a.Rows.Cover > 0 {
+		errs = append(errs, errors.New("a tracker with two axes has its own distances instead of rows"))
 	}
 	if a.Mount == nil {
 		errs = append(errs, errors.New("no mount"))
