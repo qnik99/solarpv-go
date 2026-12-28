@@ -125,7 +125,7 @@ func TestBackAddsPower(t *testing.T) {
 				t.Fatalf("the back changes the front: %+v, %+v", with, without)
 			}
 			warming := with.Irradiance.Total() + with.Back.Total()*0.7*0.95
-			if want := array.Heating.CellTemperature(warming, weather[i].Air, weather[i].Wind); with.CellTemperature != want {
+			if want := array.Heating.CellTemperature(warming, weather[i].Air, weather[i].Wind); math.Abs(with.CellTemperature-want) > 1e-9 {
 				t.Fatalf("cells at %g °C, not at %g °C", with.CellTemperature, want)
 			}
 			more, less = more+both[i].DC, less+front[i].DC
