@@ -14,7 +14,8 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pvlib
-from pvlib import atmosphere, clearsky, iam, inverter, irradiance, pvsystem, shading, solarposition, spectrum, temperature, tracking
+from pvlib import (albedo, atmosphere, clearsky, iam, inverter, irradiance, pvarray, pvsystem, shading, snow, soiling, solarposition, spectrum,
+                   temperature, tracking, transformer)
 from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
@@ -532,13 +533,74 @@ def sensor():
     write("sensor", **c)
 
 
+def snow_and_dirt():
+    n = 1500
+    times = pd.date_range("2027-01-05 00:30", periods=n, freq="30min", tz="UTC")
+    fall = pd.Series(np.where(random.random(n) < 0.03, random.uniform(0, 3, n), 0.0), index=times)
+    depth = pd.Series(random.uniform(0, 1.6, n // 50).repeat(50) + 0.2, index=times)
+    light, air = pd.Series(random.uniform(0, 500, n), index=times), pd.Series(random.uniform(-9, 4, n), index=times)
+    c = dict(unix=times.as_unit("s").asi8, fall=fall, depth=depth, light=light, air=air,
+             cover=snow.coverage_nrel(fall, light, air, 35, initial_coverage=0.4),
+             cover_depth=snow.coverage_nrel(fall, light, air, 20, snow_depth=depth, threshold_snowfall=0.8, threshold_depth=0.7))
+    c["loss"] = snow.dc_loss_nrel(c["cover"], 3)
+    write("snow", **c)
+
+    m = dict(fall=random.uniform(0, 90, 12).round(1), events=random.integers(0, 9, 12), humidity=random.uniform(40, 95, 12),
+             air=random.uniform(-15, 12, 12), light=random.uniform(2e4, 1.6e5, 12))
+    m["loss"] = snow.loss_townsend(m["fall"], m["events"], 25, m["humidity"], m["air"], m["light"], 3.2, 0.7, string_factor=0.75)
+    write("snow_months", **m)
+
+    times = pd.date_range("2027-04-01", periods=24 * 100, freq="h", tz="UTC")
+    n = len(times)
+    rain = pd.Series(np.where(random.random(n) < 0.02, random.uniform(0, 9, n), 0.0), index=times)
+    fine = random.uniform(1, 80, n)
+    coarse = fine * random.uniform(0.9, 3, n)
+    washed = [times[700], times[1900]]
+    write("dirt", unix=times.as_unit("s").asi8, rain=rain, fine=fine, coarse=coarse,
+          settling=1 - soiling.hsu(rain, 1.5, 22, fine * 1e-6, coarse * 1e-6),
+          settling_long=1 - soiling.hsu(rain, 7, 0, fine * 1e-6, coarse * 1e-6, depo_veloc={"2_5": 0.002, "10": 0.007}, rain_accum_period=pd.Timedelta("5h")),
+          steady=soiling.kimber(rain, manual_wash_dates=washed, initial_soiling=0.01),
+          steady_fast=soiling.kimber(rain, cleaning_threshold=8, soiling_loss_rate=0.02, grace_period=3, max_soiling=0.1, rain_accum_period=8))
+
+
+def heat():
+    n = 500
+    c = dict(light=mixed(0, 1300, n, 0), air=random.uniform(-35, 50, n), wind=mixed(0, 25, n, 0), infrared=random.uniform(100, 480, n), storeys=random.integers(1, 3, n),
+             gap=mixed(-1, 6, n, 0, 0.5, 1.5, 2.5, 3.5))
+    c["sky"] = temperature.faiman_rad(c["light"], c["air"], c["wind"], c["infrared"], u0=27, u1=5, sky_view=0.9, emissivity=0.8)
+    c["roof"] = [temperature.noct_sam(l, a, w, 46, 0.19, array_height=s, mount_standoff=np.array(g)) for l, a, w, s, g in
+                 zip(c["light"], c["air"], c["wind"], c["storeys"], c["gap"])]
+    c["at_height"] = atmosphere.windspeed_powerlaw(c["wind"], 10, 3, exponent=0.2)
+    cell = random.uniform(-20, 80, n)
+    c["cell"] = cell
+    for kind in ("csi", "cis", "cdte"):
+        c[f"huld_{kind}"] = pvarray.huld(c["light"], cell, 5000, cell_type=kind)
+    c["adr"] = pvarray.pvefficiency_adr(c["light"], cell, 0.98, -5.8, 0.021, 0.04, 0.08) * c["light"] / 1000 * 5000
+    c["power"] = mixed(-0.01, 1.3, n, 0) * 50000
+    c["transformer"] = transformer.simple_efficiency(c["power"], 0.003, 0.012, 50000)
+    c["elevation"] = mixed(-20, 90, n, 0, 90)
+    c["water"] = albedo.inland_water_dvoracek(c["elevation"], "clear_water_ripples_up_to_2.5cm")
+    write("heat", **c)
+
+    times = pd.date_range("2027-06-01", periods=24 * 12, freq="5min", tz="UTC")
+    n = len(times)
+    light, wind = pd.Series(random.uniform(0, 1100, n), index=times), pd.Series(random.uniform(0, 9, n), index=times)
+    air = pd.Series(random.uniform(5, 35, n), index=times)
+    cells = temperature.faiman(light, air, wind)
+    write("slow", unix=times.as_unit("s").asi8, light=light, air=air, wind=wind, cell=cells, smooth=temperature.prilliman(cells, wind, 14.0),
+          smooth_15=temperature.prilliman(cells.set_axis(pd.date_range("2027-06-01", periods=n, freq="15min", tz="UTC")), wind),
+          rack=temperature.fuentes(light, air, wind, 45, surface_tilt=25),
+          roof=temperature.fuentes(light.set_axis(times.shift(0)), air, wind, 52, module_height=8, wind_height=10, emissivity=0.8, absorption=0.9,
+                                   surface_tilt=60, module_width=1.0, module_length=1.7))
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()
