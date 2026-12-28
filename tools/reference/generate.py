@@ -9,12 +9,13 @@ make only those, for example: generate.py tracker rows
 """
 import pathlib
 import sys
+from unittest import mock
 
 import numpy as np
 import pandas as pd
 import pvlib
 from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, shading, solarposition, temperature, tracking
-from pvlib.bifacial import utils
+from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
 from pvlib.modelchain import ModelChain
@@ -330,13 +331,53 @@ def field():
           tracker_dc=chain.dc.fillna(0), tracker_ac=chain.ac, shaded=shaded, rows_dc=dc, rows_ac=inverter.pvwatts(dc.to_numpy(), 90000))
 
 
+def back():
+    """Double-sided panels by pvlib's model of endless rows, with an even sky.
+
+    pvlib stops some sums after a few rows. The columns with "exact" have the same model with the full sums.
+    """
+    location = Location(47.4, 8.5, altitude=430)
+    times = pd.DatetimeIndex([pd.Timestamp(2027, month, 15, tz="UTC") + pd.Timedelta(minutes=30 * half + 15)
+                              for month in range(1, 13) for half in range(48)])
+    air, wind = random.uniform(-10, 35, len(times)), random.uniform(0, 12, len(times))
+    sun = location.get_solarposition(times, temperature=air)
+    zenith, azimuth = sun["apparent_zenith"].to_numpy(), sun["azimuth"].to_numpy()
+    ghi = (location.get_clearsky(times, model="haurwitz")["ghi"] * random.uniform(0.1, 1.0, len(times))).clip(lower=0)
+    parts = irradiance.erbs(ghi, sun["zenith"], times)
+    ghi, dni, dhi = ghi.to_numpy(), parts["dni"].to_numpy(), parts["dhi"].to_numpy()
+    extra = irradiance.get_extra_radiation(times).to_numpy()
+    turning = tracking.singleaxis(zenith, azimuth, axis_azimuth=180, max_angle=60, backtrack=True, gcr=0.4)
+    whole = {"vf_row_ground_2d_integ": lambda tilt, gcr, **_: utils.vf_row_sky_2d_integ(180 - tilt, gcr),
+             "vf_ground_sky_2d_integ": lambda tilt, gcr, height, pitch, max_rows, original=utils.vf_ground_sky_2d_integ, **_:
+             original(tilt, gcr, 0.5, 1.0, max_rows=800),
+             "_unshaded_ground_fraction": lambda tilt, phi, gcr, original=utils._unshaded_ground_fraction:
+             original(tilt, phi, gcr, max_rows=50, max_zenith=90)}
+    rows = []
+    for number, (tilt, facing, cover) in enumerate((
+            (np.full(len(times), 30.0), np.full(len(times), 180.0), 0.5), (np.full(len(times), 90.0), np.full(len(times), 90.0), 0.2),
+            (np.nan_to_num(turning["surface_tilt"]), np.nan_to_num(turning["surface_azimuth"], nan=90.0), 0.4))):
+        def light(model="isotropic"):
+            through = [iam.physical(irradiance.aoi(t, a, zenith, azimuth)) for t, a in ((tilt, facing), (180 - tilt, facing + 180))]
+            return infinite_sheds.get_irradiance(tilt, facing, zenith, azimuth, cover, 1.0, 1 / cover, ghi, dhi, dni, 0.3, model=model,
+                                                 dni_extra=extra, iam_front=through[0], iam_back=through[1], bifaciality=0.7, shade_factor=-0.05)
+        usual = light()
+        with mock.patch.multiple(utils, **whole):
+            exact = light()
+        around = light("haydavies")
+        for i, t in enumerate(times):
+            rows.append((number, t.value // 10**9, ghi[i], dni[i], dhi[i], air[i], wind[i], usual["poa_front"][i], usual["poa_back"][i],
+                         exact["poa_front"][i], exact["poa_back"][i], exact["poa_global"][i], around["poa_back_sky_diffuse"][i]))
+    write("back", **dict(zip("case unix ghi dni dhi air wind front back exact_front exact_back exact_total even_back_sky".split(),
+                             zip(*rows))))
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field)):
+    for number, make in enumerate((tracker, rows, ground, field, back)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

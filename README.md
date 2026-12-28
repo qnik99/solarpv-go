@@ -55,20 +55,22 @@ its rounded values. `FitDatasheet` then returns an error and never a poor fit.
 has fitted values for more than 20,000 modules. `PVsystModule` takes the values of a
 PAN file.
 
-**Trackers and shade.** Any array can have rows that shade each other, and a horizon:
+**Trackers, shade and double-sided panels.** Any array can have rows that shade each
+other, a horizon, and panels with two active sides:
 
 ```go
 array := solarpv.Array{
-	Mount: solarpv.Tracker{AxisAzimuth: 180, MaxAngle: 55, Backtrack: true}, // or a fixed Panel
-	Rows:  solarpv.Rows{Cover: 0.4, BlocksUp: 2, BlocksBeside: 3},
+	Mount:   solarpv.Tracker{AxisAzimuth: 180, MaxAngle: 55, Backtrack: true}, // or a fixed Panel
+	Rows:    solarpv.Rows{Cover: 0.4, BlocksUp: 2, BlocksBeside: 3},
 	Horizon: solarpv.Horizon{{Azimuth: 90, Elevation: 5}, {Azimuth: 180, Elevation: 2}, {Azimuth: 270, Elevation: 12}},
+	Back:    solarpv.Back{Share: 0.75, Loss: 0.05}, // for double-sided panels
 	// and Source, Cover and Heating as above
 }
 ```
 
 `Rows.Cover` is the width of the panels of a row divided by the distance from row to
 row. The two numbers of blocks say how many groups of cells with a bypass diode the
-shade meets. For sloping ground, `Ground.Along` gives the angles.
+shade meets. `Back.Share` is the bifaciality of the data sheet. For sloping ground, `Ground.Along` gives the angles.
 
 **The time matters.** The sun is calculated for the exact moment. Hourly weather is
 usually the mean of an hour, so use the middle of that hour as its time.
@@ -85,17 +87,17 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Trackers with one axis | With and without turning back, on flat or sloping ground | `tracking.singleaxis` |
 | Shade of the next row on direct light | Anderson and Jensen, with blocks by Martínez-Moreno | `shading.shaded_fraction1d`, `shading.direct_martinez` |
 | Light of the sky and the ground between rows | Exact geometry for endless even rows | `bifacial.infinite_sheds` |
+| Light on the back of double-sided panels | The same geometry, with any of the sky models | `bifacial.infinite_sheds` |
 | Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz | `iam` |
 | Cell temperature | Sandia, Faiman, PVsyst, Ross | `temperature` |
 | Voltage and current of a module | Single diode: De Soto, CEC, PVsyst | `pvsystem.calcparams_*`, `pvsystem.singlediode` |
 | Module from a data sheet | De Soto | `ivtools.sdm.fit_desoto` |
 | DC power, losses, inverter | PVWatts version 5, low light by Marion | `pvsystem`, `inverter` |
 
-**Not included:** panels with two active sides, shade that covers only a part of an
-array (a chimney or a near tree), the lighter shade of the first and last row,
-trackers with two axes, snow, dirt or ageing over time, the Sandia module model, the
-extra losses of thin film in PVsyst, spectral effects, clear-sky models and weather
-downloads.
+**Not included:** shade that covers only a part of an array (a chimney or a near
+tree), the lighter shade of the first and last row, trackers with two axes, snow,
+dirt or ageing over time, the Sandia module model, the extra losses of thin film in
+PVsyst, spectral effects, clear-sky models and weather downloads.
 
 ## Many goroutines
 
@@ -148,7 +150,11 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
   pvlib's `ModelChain` for one day of each month.
 - **Trackers and rows:** 1,500 positions of a tracker and 1,500 of rows agree with pvlib,
   and so do whole systems with a tracker and with shaded rows.
-- **Without pvlib:** the shade, the view of the sky and the light on the ground agree with
+- **Double-sided panels:** a fixed field, a field of upright fences and one with trackers
+  agree with pvlib's model of endless rows to 0.000000001 W/m², when its sums run over
+  all rows. pvlib itself stops after some rows, which makes up to 0.2 W/m² difference.
+- **Without pvlib:** all light that comes in between two rows lands on a front, a back or
+  the ground. The shade, the view of the sky and the light on the ground agree with
   rays from many points, on flat and sloping ground. A tracker that turns back leaves no
   shade.
 - **Against the report:** the sun position gives the worked example in the report of

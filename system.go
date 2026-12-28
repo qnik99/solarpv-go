@@ -13,6 +13,7 @@ type Array struct {
 	Mount   Mount
 	Rows    Rows    // only for rows that can shade each other
 	Horizon Horizon // only when something hides the low sun
+	Back    Back    // only for double-sided panels
 	Source  Source  // the modules of the whole array
 	Cover   Cover
 	Heating Heating
@@ -48,12 +49,13 @@ type Output struct {
 
 // ArrayOutput is what one array does at one moment.
 type ArrayOutput struct {
-	Panel           Panel   // the direction at this moment
-	Shaded          float64 // share of the array without direct light, from 0 to 1
-	Irradiance      PanelIrradiance
-	CellIrradiance  float64 // W/m², after the cover
-	CellTemperature float64 // °C
-	DC              float64 // W, after the losses
+	Panel           Panel           // the direction at this moment
+	Shaded          float64         // share of the array without direct light, from 0 to 1
+	Irradiance      PanelIrradiance // on the front
+	Back            PanelIrradiance // on the back of double-sided panels
+	CellIrradiance  float64         // W/m², after the cover, with the useful part of the back
+	CellTemperature float64         // °C
+	DC              float64         // W, after the losses
 }
 
 // Run calculates the output for each moment. It refuses a system or weather with
@@ -103,18 +105,32 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 		if hidden {
 			shaded = 1
 		}
-		sky := stand.Panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky)
-		tilt := a.Rows.tilt(stand)
-		light := PanelIrradiance{
-			Direct: math.Max(w.Light.Direct*stand.Panel.Facing(out.Sun), 0) * (1 - shaded),
-			// The bright sky around the sun is hidden together with the sun.
-			Sky: math.Max(sky.AroundSun*(1-shaded)+(sky.Total-sky.AroundSun)*a.Rows.skyLeft(tilt), 0),
-			// The ground is as bright everywhere, so its light depends only on the view.
-			Ground: s.Albedo * a.Rows.groundLight(out.Sun, stand, w.Light, hidden) * a.Rows.skyView(180-tilt),
+		ground := s.Albedo * a.Rows.groundLight(out.Sun, stand, w.Light, hidden)
+		// side gives the light on a side of the panels, and what of it reaches the
+		// cells. The tilt is from the ground.
+		side := func(panel Panel, tilt float64) (light PanelIrradiance, inside float64) {
+			sky := panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky)
+			light = PanelIrradiance{
+				Direct: math.Max(w.Light.Direct*panel.Facing(out.Sun), 0) * (1 - shaded),
+				// The bright sky around the sun is hidden together with the sun.
+				Sky:    math.Max(sky.AroundSun*(1-shaded)+(sky.Total-sky.AroundSun)*a.Rows.skyLeft(tilt), 0),
+				Ground: ground * a.Rows.skyView(180-tilt),
+			}
+			through := a.Cover.Transmits(panel.AngleOfIncidence(out.Sun)) * (1 - a.Rows.Blocked(shaded))
+			return light, light.Direct*through + light.Diffuse()
 		}
-		inside := light.Direct*(1-a.Rows.Blocked(shaded))*a.Cover.Transmits(stand.Panel.AngleOfIncidence(out.Sun)) + light.Diffuse()
-		warmth := a.Heating.CellTemperature(light.Total(), w.Air, w.Wind)
-		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, CellIrradiance: inside, CellTemperature: warmth,
+		tilt := a.Rows.tilt(stand)
+		light, inside := side(stand.Panel, tilt)
+		warming := light.Total()
+		var back PanelIrradiance
+		if use := a.Back.use(); use > 0 {
+			var behind float64
+			back, behind = side(Panel{Tilt: 180 - stand.Panel.Tilt, Azimuth: turn(stand.Panel.Azimuth + 180)}, 180-tilt)
+			inside += behind * use
+			warming += back.Total() * use
+		}
+		warmth := a.Heating.CellTemperature(warming, w.Air, w.Wind)
+		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, Back: back, CellIrradiance: inside, CellTemperature: warmth,
 			DC: a.Source.DC(inside, warmth) * left}
 		out.DC += arrays[i].DC
 	}
@@ -150,7 +166,10 @@ func (s System) Validate() error {
 
 // Validate reports every value of the array that is missing or impossible.
 func (a Array) Validate() error {
-	errs := []error{a.Rows.Validate(), a.Horizon.Validate()}
+	errs := []error{a.Rows.Validate(), a.Horizon.Validate(), a.Back.Validate()}
+	if a.Back.Share > 0 && a.Rows.Cover == 0 {
+		errs = append(errs, errors.New("double-sided panels need the cover of the ground by the rows"))
+	}
 	if a.Mount == nil {
 		errs = append(errs, errors.New("no mount"))
 	} else {

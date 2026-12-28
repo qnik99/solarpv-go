@@ -99,6 +99,25 @@ func (r Rows) Validate() error {
 		notBelow("number of blocks above each other", float64(r.BlocksUp)), notBelow("number of blocks beside each other", float64(r.BlocksBeside)))
 }
 
+// Back is the back of double-sided panels. It needs the [Rows] of the array, because
+// the panels take light away from the ground that the back sees.
+type Back struct {
+	// Share is the power of the back under the same light as the front, from 0 to 1,
+	// also called the bifaciality. It is 0 for panels with one side.
+	Share float64
+	// Loss is the share of the light on the back that is lost: to the mount and the
+	// cables behind the panels, and because the light there is uneven. For example 0.05.
+	Loss float64
+}
+
+// use is the share of the light on the back that counts as light on the front.
+func (b Back) use() float64 { return b.Share * (1 - b.Loss) }
+
+// Validate reports every value that is impossible.
+func (b Back) Validate() error {
+	return errors.Join(within("share of the back", b.Share, 0, 1), within("loss of the back as a share", b.Loss, 0, 1))
+}
+
 // Ground is sloping ground. The azimuth is the direction in which it falls.
 type Ground struct {
 	Tilt, Azimuth float64 // degrees
