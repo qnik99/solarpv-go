@@ -21,6 +21,7 @@ from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
 from pvlib.modelchain import ModelChain
+from scipy import stats
 
 OUT = pathlib.Path(__file__).resolve().parents[2] / "testdata"
 random = np.random.default_rng(20261228)
@@ -632,6 +633,33 @@ def mixed():
     write("mixed", **dict(zip(names + "power low high limited".split(), zip(*rows))))
 
 
+def lifetime():
+    """The energy of 25 years by a million made-up lives of a plant, with the uncertainties of table 15 of IEA-PVPS T13-12.
+
+    The columns with "added" add the differences up, as the usual formulas for P90 do. The others multiply them, as in a
+    real plant.
+    """
+    ways, years, chances = 1_000_000, 25, (50, 75, 90, 95, 99)
+    steady = (2.5, 0.5, 2, 0.5, 0.5, 2, 0.5, 1.9, 1, 0.5, 0.5, 1.5, 0.5, 0.5)
+    expected = 1000 * (1 - 0.006 * (np.arange(years) + 0.5))
+    lives = np.random.default_rng(7)
+    added, share = np.zeros(ways), np.ones(ways)
+    for s in steady:
+        off = s / 100 * lives.standard_normal(ways)
+        added += off
+        share *= 1 + off
+    slope = expected[0] * (0.5 * lives.standard_normal(ways) + 0.3 * lives.standard_normal(ways)) / 100
+    totals, rows = [np.zeros(ways), np.zeros(ways)], []
+    for year in range(years):
+        weather, change = 0.049 * lives.standard_normal(ways), slope * (year + 0.5)
+        energies = expected[year] * (1 + added + weather) + change, (expected[year] + change) * share * (1 + weather)
+        for total, energy in zip(totals, energies):
+            total += energy
+        found = [np.percentile(v, [100 - c for c in chances]) for v in (*energies, *totals)]
+        rows += [(year + 1, expected[year], c, stats.norm.ppf(c / 100), *(f[i] for f in found)) for i, c in enumerate(chances)]
+    write("lifetime", **dict(zip("year expected chance deviations one_added one total_added total".split(), zip(*rows))))
+
+
 def files():
     """The head, two winter days, a summer day and the last day of weather files. The PVGIS files come from the tests of pvlib (its source)."""
     if "PVLIB_TESTS" not in os.environ:
@@ -660,7 +688,7 @@ if __name__ == "__main__":
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, mixed, files)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours, clear, sunrise, splits, sensor, snow_and_dirt, heat, mixed, files, lifetime)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

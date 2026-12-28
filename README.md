@@ -105,6 +105,25 @@ system.Place = file.Place
 outputs, err := system.Run(file.InYear(2027).Weather)
 ```
 
+**The energy over the years.** `Yield` runs a usual year with panels that get older, and
+says how sure the result is. P50 is the expected energy. P90 is what the plant reaches in
+9 of 10 cases, the number that banks ask for:
+
+```go
+yield, err := system.Yield(ctx, weather, solarpv.Life{ // weather of one whole year
+	Years:       25,
+	Ageing:      0.6, // percent of the new power in each year
+	Uncertainty: solarpv.UsualUncertainty(),
+}, 0)
+p50, p90 := yield.InYear(1, 50), yield.InYear(1, 90) // kWh in the first year
+total := yield.Total(25, 90)                         // kWh in all 25 years together
+```
+
+`UsualUncertainty` is the example of a report of the International Energy Agency
+(IEA-PVPS T13-12:2018, table 15) and not your plant: put your own numbers there. Good and bad years balance
+over time, but a wrong model or a wrong guess of the ageing does not. `Spread` finds the
+difference from year to year from the energy of real years.
+
 ## Models
 
 | Step | Models | In pvlib |
@@ -141,6 +160,7 @@ outputs, err := system.Run(file.InYear(2027).Weather)
 | DC power by efficiency | Huld (as in PVGIS), ADR | `pvarray` |
 | Transformer | Losses with and without load | `transformer.simple_efficiency` |
 | Light from the ground | The same all year, or by moment, for example with snow; lakes | `albedo.inland_water_dvoracek` |
+| Energy over the years | Steady ageing before the inverter, P50, P90 and any other chance | none |
 | Inverter with a curve for each voltage | Sandia, with one or more trackers | `inverter.sandia`, `inverter.sandia_multi` |
 
 **Not included.** pvlib has these, and this package does not:
@@ -154,7 +174,7 @@ outputs, err := system.Run(file.InYear(2027).Weather)
 - the full spectrum of the light (SPECTRL2) and four more factors for the colours
 - simpler formulas for steps that have a better model here
 
-Neither of the two has the lighter shade of the first and last row, or ageing over time.
+Neither of the two has the lighter shade of the first and last row.
 
 ## Many goroutines
 
@@ -220,6 +240,10 @@ there. Reading files is not counted. [tools/compare](tools/compare) does it all 
   agrees with light that is followed in small steps.
 - **Snow, dirt and heat:** series of 30 to 100 days and 500 random moments agree with pvlib,
   as do the two efficiency models and the transformer.
+- **Energy over the years:** a million simulated lives of a plant give the same energy as the
+  formulas within 0.3%, for chances from 50 to 99%. That is with differences that add up, the
+  usual way. When they multiply, P90 moves by up to 0.4% and P99 by up to 3%. A published
+  P90 comes out right, and each year is the same as a whole run with panels of that age.
 - **Weather files:** four files of four formats give the values that pvlib reads.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
