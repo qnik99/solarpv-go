@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 )
 
 // Array is a group of panels with one direction.
 type Array struct {
 	Panel   Panel
-	Module  Module // the power of the whole array
+	Source  Source // the modules of the whole array
 	Cover   Cover
 	Heating Heating
 }
@@ -97,7 +96,7 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 		inside := light.Direct*a.Cover.Transmits(a.Panel.AngleOfIncidence(out.Sun)) + light.Diffuse()
 		warmth := a.Heating.CellTemperature(light.Total(), w.Air, w.Wind)
 		arrays[i] = ArrayOutput{Irradiance: light, CellIrradiance: inside, CellTemperature: warmth,
-			DC: a.Module.DC(inside, warmth) * left}
+			DC: a.Source.DC(inside, warmth) * left}
 		out.DC += arrays[i].DC
 	}
 	out.AC = s.Inverter.AC(out.DC)
@@ -106,47 +105,43 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 
 // Validate reports every value of the system that is missing or impossible.
 func (s System) Validate() error {
-	var errs []error
-	check := func(name string, value, low, high float64) {
-		if !(value >= low && value <= high) { // also refuses a value that is not a number
-			errs = append(errs, fmt.Errorf("%s is %g, not between %g and %g", name, value, low, high))
-		}
+	errs := []error{
+		within("latitude", s.Place.Latitude, -90, 90), within("longitude", s.Place.Longitude, -180, 180),
+		within("altitude", s.Place.Altitude, -500, 9000), within("albedo", s.Albedo, 0, 1),
+		above("DC limit of the inverter", s.Inverter.DCLimit),
+		above("nominal efficiency of the inverter", s.Inverter.Nominal),
+		above("reference efficiency of the inverter", s.Inverter.Reference),
 	}
-	positive := func(name string, value float64) {
-		if !(value > 0) || math.IsInf(value, 0) {
-			errs = append(errs, fmt.Errorf("%s is %g, not above 0", name, value))
-		}
-	}
-	check("latitude", s.Place.Latitude, -90, 90)
-	check("longitude", s.Place.Longitude, -180, 180)
-	check("altitude", s.Place.Altitude, -500, 9000)
-	check("albedo", s.Albedo, 0, 1)
 	if !s.Sky.known() {
 		errs = append(errs, fmt.Errorf("%s is not a sky model", s.Sky))
 	}
 	for _, loss := range s.Losses.all() {
-		check("a loss in percent", loss, -100, 100)
+		errs = append(errs, within("a loss in percent", loss, -100, 100))
 	}
-	positive("DC limit of the inverter", s.Inverter.DCLimit)
-	positive("nominal efficiency of the inverter", s.Inverter.Nominal)
-	positive("reference efficiency of the inverter", s.Inverter.Reference)
 	if len(s.Arrays) == 0 {
 		errs = append(errs, errors.New("the system has no arrays"))
 	}
 	for i, a := range s.Arrays {
-		name := fmt.Sprintf("array %d: ", i)
-		check(name+"tilt", a.Panel.Tilt, 0, 180)
-		check(name+"azimuth", a.Panel.Azimuth, 0, 360)
-		positive(name+"power of the module", a.Module.Power)
-		// A data sheet gives percent. -0.35% for each °C is -0.0035 here.
-		check(name+"temperature coefficient as a share for each °C", a.Module.Temperature, -0.02, 0.02)
-		check(name+"low light correction", a.Module.LowLight, -1, 1)
-		if a.Cover == nil {
-			errs = append(errs, errors.New(name+"no cover"))
+		if err := a.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("array %d: %w", i, err))
 		}
-		if a.Heating == nil {
-			errs = append(errs, errors.New(name+"no heating model"))
-		}
+	}
+	return errors.Join(errs...)
+}
+
+// Validate reports every value of the array that is missing or impossible.
+func (a Array) Validate() error {
+	errs := []error{within("tilt", a.Panel.Tilt, 0, 180), within("azimuth", a.Panel.Azimuth, 0, 360)}
+	if a.Source == nil {
+		errs = append(errs, errors.New("no source"))
+	} else {
+		errs = append(errs, a.Source.Validate())
+	}
+	if a.Cover == nil {
+		errs = append(errs, errors.New("no cover"))
+	}
+	if a.Heating == nil {
+		errs = append(errs, errors.New("no heating model"))
 	}
 	return errors.Join(errs...)
 }
@@ -155,20 +150,7 @@ func (w Weather) validate() error {
 	if w.Time.IsZero() {
 		return errors.New("no time")
 	}
-	for _, v := range [...]struct {
-		name      string
-		value     float64
-		low, high float64
-	}{
-		{"global irradiance", w.Light.Global, 0, 2000},
-		{"direct irradiance", w.Light.Direct, 0, 2000},
-		{"diffuse irradiance", w.Light.Diffuse, 0, 2000},
-		{"air temperature", w.Air, -100, 70},
-		{"wind", w.Wind, 0, 150},
-	} {
-		if !(v.value >= v.low && v.value <= v.high) {
-			return fmt.Errorf("%s is %g, not between %g and %g", v.name, v.value, v.low, v.high)
-		}
-	}
-	return nil
+	return errors.Join(within("global irradiance", w.Light.Global, 0, 2000),
+		within("direct irradiance", w.Light.Direct, 0, 2000), within("diffuse irradiance", w.Light.Diffuse, 0, 2000),
+		within("air temperature", w.Air, -100, 70), within("wind", w.Wind, 0, 150))
 }

@@ -1,9 +1,21 @@
 package solarpv
 
-import "math"
+import (
+	"errors"
+	"math"
+)
 
-// Module is the DC side of an array by the model of PVWatts.
-type Module struct {
+// Source turns the light on the cells into DC power: [Rated] or [Strings].
+type Source interface {
+	// DC is the power in W of the whole array, for the irradiance on the cells in
+	// W/m², after the cover, and the temperature of the cells in °C.
+	DC(irradiance, cellTemperature float64) float64
+	Validate() error
+}
+
+// Rated is an array by the model of PVWatts. It needs only the rated power and
+// knows no voltage.
+type Rated struct {
 	Power       float64 // W at 1000 W/m² and a cell temperature of 25 °C
 	Temperature float64 // change of the power for each °C as a share, for example -0.0035
 	// LowLight corrects the power at low light by Marion (2008), 0 for none. It is
@@ -11,8 +23,16 @@ type Module struct {
 	LowLight float64
 }
 
-// DC is the DC power in W. Irradiance is what reaches the cells, after the cover.
-func (m Module) DC(irradiance, cellTemperature float64) float64 {
+// Validate implements [Source].
+func (m Rated) Validate() error {
+	return errors.Join(above("rated power", m.Power),
+		// A data sheet gives percent. -0.35% for each °C is -0.0035 here.
+		within("temperature coefficient as a share for each °C", m.Temperature, -0.02, 0.02),
+		within("low light correction", m.LowLight, -1, 1))
+}
+
+// DC implements [Source].
+func (m Rated) DC(irradiance, cellTemperature float64) float64 {
 	power := irradiance * 0.001 * m.Power * (1 + m.Temperature*(cellTemperature-25))
 	if m.LowLight == 0 {
 		return power

@@ -62,7 +62,8 @@ func TestRunRefusesWrongValues(t *testing.T) {
 		"sky model":                    func(s *System, _ *Weather) { s.Sky = 42 },
 		"no arrays":                    func(s *System, _ *Weather) { s.Arrays = nil },
 		"tilt":                         func(s *System, _ *Weather) { s.Arrays[0].Panel.Tilt = math.NaN() },
-		"temperature coefficient":      func(s *System, _ *Weather) { s.Arrays[0].Module.Temperature = -0.35 },
+		"temperature coefficient":      func(s *System, _ *Weather) { s.Arrays[0].Source = Rated{Power: 9000, Temperature: -0.35} },
+		"no source":                    func(s *System, _ *Weather) { s.Arrays[0].Source = nil },
 		"no cover":                     func(s *System, _ *Weather) { s.Arrays[0].Cover = nil },
 		"no heating model":             func(s *System, _ *Weather) { s.Arrays[0].Heating = nil },
 		"DC limit":                     func(s *System, _ *Weather) { s.Inverter = Inverter{} },
@@ -81,5 +82,14 @@ func TestRunRefusesWrongValues(t *testing.T) {
 func TestInverterForAC(t *testing.T) {
 	if power := InverterForAC(5000).AC(20000); math.Abs(power-5000) > 1e-9 {
 		t.Errorf("an inverter of 5000 W gives %g W", power)
+	}
+}
+
+func TestCosTurns(t *testing.T) {
+	for i := range 200_001 {
+		turns := float64(i-100_000) / 8192 // exact in binary
+		if got, want := cosTurns(turns), math.Cos(2*math.Pi*math.Remainder(turns, 1)); math.Abs(got-want) > 1e-15 {
+			t.Fatalf("cosine of %g turns is %g, not %g", turns, got, want)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package solarpv
 
 import (
 	"math"
+	"math/cmplx"
 	"time"
 )
 
@@ -126,12 +127,33 @@ func series(x float64, tables ...[][3]float64) float64 {
 	for _, table := range tables {
 		part := 0.0
 		for _, term := range table {
-			part += term[0] * math.Cos(term[1]+term[2]*x)
+			part += term[0] * cosTurns((term[1]+term[2]*x)*(1/(2*math.Pi)))
 		}
 		sum += part * power
 		power *= x
 	}
 	return sum / 1e8
+}
+
+// cosTurns is the cosine of an angle in turns of 360 degrees. The sun needs so many
+// that this is several times faster than [math.Cos], with an error below 1e-15.
+func cosTurns(angle float64) float64 {
+	const (
+		x   = 2 * math.Pi
+		x3  = x * x * x / 6
+		x5  = x3 * x * x / (4 * 5)
+		x7  = x5 * x * x / (6 * 7)
+		x9  = x7 * x * x / (8 * 9)
+		x11 = x9 * x * x / (10 * 11)
+		x13 = x11 * x * x / (12 * 13)
+		x15 = x13 * x * x / (14 * 15)
+		x17 = x15 * x * x / (16 * 17)
+		x19 = x17 * x * x / (18 * 19)
+	)
+	// The cosine is the sine of what is missing to a quarter turn, by its series.
+	q := 0.25 - math.Abs(angle-math.Floor(angle+0.5))
+	q2 := q * q
+	return q * (x - q2*(x3-q2*(x5-q2*(x7-q2*(x9-q2*(x11-q2*(x13-q2*(x15-q2*(x17-q2*x19)))))))))
 }
 
 // nutation is the small swing of the axis of the earth, in degrees.
@@ -144,14 +166,28 @@ func nutation(t float64) (longitude, obliquity float64) {
 		93.27191 + 483202.017538*t - 0.0036825*t2 + t3/327270,  // latitude of the moon
 		125.04452 - 1934.136261*t + 0.0020708*t2 + t3/450000,   // ascending node of the moon
 	}
+	// Every term is the sine and cosine of a sum of whole multiples of the angles.
+	// As points on a circle, the multiples are powers and the sum is a product.
+	const most = 3
+	var circle [5][2*most + 1]complex128 // from -most to most times each angle
+	for i, angle := range angles {
+		sin, cos := math.Sincos(angle * radian)
+		circle[i][most] = 1
+		for k := 1; k <= most; k++ {
+			circle[i][most+k] = circle[i][most+k-1] * complex(cos, sin)
+			circle[i][most-k] = cmplx.Conj(circle[i][most+k])
+		}
+	}
 	for row, multiples := range nutationArguments {
-		sum := 0.0
+		point := complex(1, 0)
 		for i, multiple := range multiples {
-			sum += multiple * angles[i]
+			if multiple != 0 {
+				point *= circle[i][most+int(multiple)]
+			}
 		}
 		terms := nutationTerms[row]
-		longitude += (terms[0] + terms[1]*t) * sind(sum)
-		obliquity += (terms[2] + terms[3]*t) * cosd(sum)
+		longitude += (terms[0] + terms[1]*t) * imag(point)
+		obliquity += (terms[2] + terms[3]*t) * real(point)
 	}
 	return longitude / 36000000, obliquity / 36000000
 }

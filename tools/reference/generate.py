@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pvlib
 from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, solarposition, temperature
+from pvlib.ivtools import sdm
 from pvlib.location import Location
 from pvlib.modelchain import ModelChain
 
@@ -115,6 +116,97 @@ def power():
     write("losses", usual=[pvsystem.pvwatts_losses()], other=[pvsystem.pvwatts_losses(1, 0, 4, 1, 1.5, 0.2, 2, -1, 5, 0)])
 
 
+MODULES = pathlib.Path(pvlib.__file__).parent / "data" / "sam-library-cec-modules-2019-03-05.csv"
+
+
+def listed(n):
+    """The head of the CEC list and the same random modules every time, also as a file for the Go tests."""
+    lines = MODULES.read_text().splitlines()
+    chosen = sorted(np.random.default_rng(7).choice(np.arange(3, len(lines)), n, replace=False))
+    (OUT / "modules.csv").write_text("\n".join(lines[:3] + [lines[i] for i in chosen]) + "\n")
+    return pvsystem.retrieve_sam(path=str(OUT / "modules.csv"))
+
+
+def curve():
+    """Points of the curve, solved by pvlib's slow and exact method."""
+    modules = listed(300)
+    rows = []
+    pan = dict(alpha_sc=0.0045, gamma_ref=1.05, mu_gamma=-0.0004, I_L_ref=13.9, I_o_ref=2.5e-11, R_sh_ref=350.0,
+               R_sh_0=1400.0, R_s=0.2, cells_in_series=66)
+    for number in range(len(modules.columns) + 40):
+        light, cell = random.choice([1000.0, random.uniform(1, 1300)]), random.uniform(-40, 90)
+        if number < len(modules.columns):
+            m = modules.iloc[:, number]
+            circuit = pvsystem.calcparams_cec(light, cell, *(float(m[k]) for k in (
+                "alpha_sc", "a_ref", "I_L_ref", "I_o_ref", "R_sh_ref", "R_s", "Adjust")))
+        else:
+            number = -1
+            circuit = pvsystem.calcparams_pvsyst(light, cell, **pan)
+        p = pvsystem.singlediode(*circuit, method="brentq")
+        lambertw = pvsystem.singlediode(*circuit)["p_mp"]
+        voltage, current = random.uniform(0, 1.05) * p["v_oc"], random.uniform(0, 1) * p["i_sc"]
+        rows.append((number, light, cell, *circuit, p["i_sc"], p["v_oc"], p["v_mp"], p["i_mp"], p["p_mp"], lambertw,
+                     voltage, pvsystem.i_from_v(voltage, *circuit),  # brentq stops at the open circuit
+                     current, pvsystem.v_from_i(current, *circuit, method="brentq")))
+    write("curve", **dict(zip("module light cell IL I0 Rs Rsh nNsVth isc voc vmp imp pmp lambertw "
+                              "voltage current_there current voltage_there".split(), zip(*rows))))
+
+
+def fit():
+    """Fits of data sheets, NaN where there is none with real resistances.
+
+    fit_desoto often fails from its own starting values, and sometimes reports success far from the data sheet. So it
+    starts from several values here, and an answer counts only if it gives the data sheet back.
+    """
+    modules = pvsystem.retrieve_sam(path=str(OUT / "modules.csv"))
+    names = ("I_L_ref", "I_o_ref", "R_s", "R_sh_ref", "a_ref")
+    rows = []
+    for number in range(len(modules.columns)):
+        m = modules.iloc[:, number]
+        vmp, imp, voc, isc, alpha, beta = (float(m[k]) for k in ("V_mp_ref", "I_mp_ref", "V_oc_ref", "I_sc_ref", "alpha_sc", "beta_oc"))
+        found = [np.nan] * 5
+        for ideality in (1.0, 0.8, 1.2, 1.5, 0.6, 2.0):
+            for part in (0.6, 0.3, 0.9, 0.05):
+                for shunt in (100.0, 1000.0):
+                    if not np.isnan(found[0]):
+                        continue
+                    a = ideality * 8.617333e-5 * 298.15 * voc / 0.65  # N_s is sometimes wrong
+                    guess = {"a_0": a, "Rs_0": part * (voc - vmp) / imp, "Rsh_0": shunt, "Io_0": isc * np.exp(-voc / a)}
+                    try:
+                        f, _ = sdm.fit_desoto(vmp, imp, voc, isc, alpha, beta, int(m["N_s"]), init_guess=guess)
+                    except RuntimeError:
+                        continue
+                    if min(f[k] for k in names) < 0:
+                        continue
+                    circuit = {k: f[k] for k in (*names, "alpha_sc")}
+                    here = pvsystem.singlediode(*pvsystem.calcparams_desoto(1000, 25, **circuit))
+                    warm = pvsystem.singlediode(*pvsystem.calcparams_desoto(1000, 27, **circuit))
+                    if np.allclose([here[k] for k in ("i_sc", "v_oc", "v_mp", "p_mp")] + [warm["v_oc"]],
+                                   [isc, voc, vmp, vmp * imp, voc + 2 * beta], rtol=1e-5):
+                        found = [f[k] for k in names]
+        rows.append((number, *found))
+    write("fit", **dict(zip("module IL I0 Rs Rsh a".split(), zip(*rows))))
+
+
+def strings():
+    """Two strings of 18 modules on a roof through ModelChain, one day of each month."""
+    m = pvsystem.retrieve_sam(path=str(OUT / "modules.csv")).iloc[:, 0]
+    location = Location(52.23, 21.01, altitude=110)
+    times = pd.DatetimeIndex([pd.Timestamp(2027, month, 15, hour, 30, tz="UTC") for month in range(1, 13) for hour in range(24)])
+    zenith = location.get_solarposition(times)["zenith"]
+    ghi = (location.get_clearsky(times, model="haurwitz")["ghi"] * random.uniform(0.1, 1.0, len(times))).clip(lower=0)
+    parts = irradiance.erbs(ghi, zenith, times)
+    weather = pd.DataFrame({"ghi": ghi, "dni": parts["dni"], "dhi": parts["dhi"], "temp_air": random.uniform(-15, 38, len(times)),
+                            "wind_speed": random.uniform(0, 12, len(times))}, index=times)
+    array = pvsystem.Array(pvsystem.FixedMount(30, 200), albedo=0.2, module_parameters=m, modules_per_string=18, strings=2,
+                           temperature_model_parameters=temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]["close_mount_glass_glass"])
+    run = ModelChain(pvsystem.PVSystem(arrays=[array], inverter_parameters={"pdc0": 9000}), location, dc_model="cec", ac_model="pvwatts",
+                     aoi_model="physical", spectral_model="no_loss", temperature_model="sapm", losses_model="no_loss",
+                     transposition_model="perez").run_model(weather).results
+    write("strings", unix=times.as_unit("s").asi8, **weather, **{k: run.dc[k] for k in ("v_mp", "i_mp", "p_mp")},
+          ac=inverter.pvwatts(run.dc["p_mp"].to_numpy(), 9000))
+
+
 def chain():
     """Whole systems through pvlib's ModelChain, one day of each month."""
     rack = temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]
@@ -152,5 +244,5 @@ def chain():
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
-    for make in (sun, panel, split, cover, heating, power, chain):
+    for make in (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()

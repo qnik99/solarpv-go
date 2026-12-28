@@ -153,8 +153,8 @@ func TestPowerMatchesPvlib(t *testing.T) {
 	efficient := PVWattsInverter(5000)
 	efficient.Nominal = 0.985
 	for _, r := range reference(t, "power") {
-		c.near("DC", Module{Power: 5000, Temperature: -0.0035}.DC(r["light"], r["cell"]), r["dc"], 1e-9, r)
-		c.near("DC, low light", Module{5000, -0.0035, 0.02}.DC(r["light"], r["cell"]), r["low_light"], 1e-9, r)
+		c.near("DC", Rated{Power: 5000, Temperature: -0.0035}.DC(r["light"], r["cell"]), r["dc"], 1e-9, r)
+		c.near("DC, low light", Rated{5000, -0.0035, 0.02}.DC(r["light"], r["cell"]), r["low_light"], 1e-9, r)
 		c.near("AC", PVWattsInverter(5000).AC(r["into"]), r["ac"], 1e-9, r)
 		c.near("AC, 98.5%", efficient.AC(r["into"]), r["ac98"], 1e-9, r)
 	}
@@ -169,7 +169,7 @@ func chainSystems() []System {
 		return System{Place: place, Albedo: 0.2, Sky: sky, Arrays: arrays, Losses: PVWattsLosses(), Inverter: PVWattsInverter(limit)}
 	}
 	array := func(tilt, azimuth, watts float64, heating Heating) Array {
-		return Array{Panel{tilt, azimuth}, Module{Power: watts, Temperature: -0.0035}, PlainGlass(), heating}
+		return Array{Panel{tilt, azimuth}, Rated{Power: watts, Temperature: -0.0035}, PlainGlass(), heating}
 	}
 	return []System{
 		system(Place{52.23, 21.01, 110}, Perez, 8000, array(35, 180, 9000, OpenRackGlassPolymer())),

@@ -29,7 +29,7 @@ func madeUpWeather(count int) []Weather {
 // Run with the race detector: go test -race.
 func TestManyGoroutinesShareOneSystem(t *testing.T) {
 	weather := madeUpWeather(600)
-	for number, system := range chainSystems() {
+	for number, system := range append(chainSystems(), roof(t)) {
 		want, err := system.Run(weather)
 		if err != nil {
 			t.Fatal(err)

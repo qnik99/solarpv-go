@@ -1,7 +1,8 @@
 # solarpv-go
 
 Solar PV calculations in Go: the position of the sun, the sunlight on a tilted
-panel, the cell temperature, the DC power, the losses and the inverter.
+panel, the cell temperature, the voltage and current of modules and strings, the
+losses and the inverter.
 
 The models are converted from [pvlib python](https://github.com/pvlib/pvlib-python)
 0.16.2 and checked against it. This is an independent project. The pvlib project
@@ -18,7 +19,7 @@ system := solarpv.System{
 	Sky:    solarpv.Perez,
 	Arrays: []solarpv.Array{{
 		Panel:   solarpv.Panel{Tilt: 35, Azimuth: 180},
-		Module:  solarpv.Module{Power: 10_000, Temperature: -0.0035},
+		Source:  solarpv.Rated{Power: 10_000, Temperature: -0.0035},
 		Cover:   solarpv.PlainGlass(),
 		Heating: solarpv.OpenRackGlassPolymer(),
 	}},
@@ -31,6 +32,28 @@ outputs, err := system.Run(weather) // one Output for each Weather
 [example_test.go](example_test.go) has the whole program. A `System` is one
 inverter with any number of arrays. Add the results of several systems for a plant
 with several inverters.
+
+**Two kinds of modules.** `Rated` needs only the rated power. `Strings` knows the
+voltage and current of each string, so it can check them against the inverter:
+
+```go
+module, err := solarpv.FitDatasheet(solarpv.Datasheet{
+	MaxPower:      solarpv.Point{Voltage: 44.8, Current: 13.62},
+	OpenCircuit:   53.4,
+	ShortCircuit:  14.31,
+	CurrentChange: 0.00046, // 0.046% for each °C
+	VoltageChange: -0.0025, // -0.25% for each °C
+})
+input := solarpv.Input{MaxVoltage: 1000, TrackLow: 200, TrackHigh: 850, MaxCurrent: 30}
+fewest, most, err := input.SeriesRange(module, -20, 70) // modules in one string
+source := solarpv.Strings{Module: module, Series: 16, Parallel: 2, Input: input}
+```
+
+About one data sheet in five has no exact answer: no single diode module gives all
+its rounded values. `FitDatasheet` then returns an error and never a poor fit.
+`ReadCECModules` reads the public list of the California Energy Commission, which
+has fitted values for more than 20,000 modules. `PVsystModule` takes the values of a
+PAN file.
 
 **The time matters.** The sun is calculated for the exact moment. Hourly weather is
 usually the mean of an hour, so use the middle of that hour as its time.
@@ -46,12 +69,13 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez | `irradiance.get_sky_diffuse` |
 | Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz | `iam` |
 | Cell temperature | Sandia, Faiman, PVsyst, Ross | `temperature` |
+| Voltage and current of a module | Single diode: De Soto, CEC, PVsyst | `pvsystem.calcparams_*`, `pvsystem.singlediode` |
+| Module from a data sheet | De Soto | `ivtools.sdm.fit_desoto` |
 | DC power, losses, inverter | PVWatts version 5, low light by Marion | `pvsystem`, `inverter` |
 
 **Not included:** shading by objects or other rows, trackers, panels with two active
-sides, snow, dirt or ageing over time, the current and voltage of modules (single
-diode), strings and their voltage limits, spectral effects, clear-sky models and
-weather downloads.
+sides, snow, dirt or ageing over time, the Sandia module model, the extra losses of
+thin film in PVsyst, spectral effects, clear-sky models and weather downloads.
 
 ## Many goroutines
 
@@ -60,18 +84,47 @@ weather downloads.
 - Many goroutines can run one `System`, as long as none of them changes it.
 - `RunParallel` spreads one calculation over several goroutines, gives exactly the
   same results as `Run`, and stops when its context ends.
-- A `Cover` or `Heating` of your own must be safe to share too.
+- A `Source`, `Cover` or `Heating` of your own must be safe to share too.
 
-A year of hourly weather took 89 ms with one worker and 11 ms with 16 on a laptop
-with 8 cores that was also doing other work. `go test -bench .` measures it.
+## Speed
+
+One year of weather, one array, the same models, and the same yearly energy from
+both:
+
+| Weather | Modules | Cores | pvlib | This package | Times faster |
+|---|---|---|---|---|---|
+| Hourly | Rated | 1 | 67 ms | 43 ms | 1.5 |
+| Hourly | Strings | 1 | 175 ms | 49 ms | 3.6 |
+| Hourly | Rated | 8 | 44 ms | 5.9 ms | 7 |
+| Hourly | Strings | 8 | 112 ms | 6.6 ms | 17 |
+| 5 minutes | Rated | 1 | 672 ms | 524 ms | 1.3 |
+| 5 minutes | Strings | 1 | 1,694 ms | 597 ms | 2.8 |
+| 5 minutes | Rated | 8 | 105 ms | 59 ms | 1.8 |
+| 5 minutes | Strings | 8 | 260 ms | 63 ms | 4.1 |
+
+pvlib calculates a whole year in one call with fast array operations, so on one core
+the difference is small. It is larger with many cores and short series, where pvlib
+has to pass the work between processes.
+
+These are medians of 9 runs (hourly) and 5 runs (5 minutes), on a laptop with a Xeon
+W-11955M, 8 cores and 16 threads, that did little else. pvlib 0.16.2 ran `ModelChain`
+with its standard sun position, without the optional numba package. With 8 cores, both
+used 16 workers. Starting pvlib's processes and reading the weather are not counted.
+[tools/compare](tools/compare) does it all again.
 
 ## How it is checked
 
 - **Against pvlib:** [testdata](testdata) holds values that pvlib calculated for
   random and special inputs: 2,000 positions of the sun from 1950 to 2100 and from
-  pole to pole, and 2,000 panels for each sky model. The largest difference of any
-  quantity is below 0.000000001 in its own unit.
-- **Whole systems:** four systems on four latitudes agree with pvlib's `ModelChain`
+  pole to pole, and 2,000 panels for each sky model. The largest difference of these
+  quantities is below 0.000000001 in its own unit.
+- **Modules:** 340 curves of 300 real modules and one PVsyst module, from -40 to 90 °C,
+  agree with pvlib's exact method. The largest difference anywhere is 0.000005 V, in
+  the voltage of a string at its maximum power, where the curve is flat. For the same 300 data sheets, both find the same
+  239 modules. This package finds one more.
+- **Data sheets:** a fitted module gives its data sheet back. That was also checked once
+  for all 17,426 modules that could be fitted in the list of 21,535.
+- **Whole systems:** four systems on four latitudes, and one with strings, agree with pvlib's `ModelChain`
   for one day of each month.
 - **Against the report:** the sun position gives the worked example in the report of
   its algorithm (NREL/TP-560-34302).
@@ -85,6 +138,12 @@ fit a real plant. No measurements were compared.
   gives 0 W for a missing value.
 - Without any diffuse light, Perez gives 0. pvlib gives "not a number".
 - Klucher treats a sky without global light as overcast.
+- `FitDatasheet` tries several starting points and checks its answer. pvlib's
+  `fit_desoto` starts from one, which failed for 258 of the 300 modules.
+- `ModelChain` applies the PVWatts inverter to the voltages and currents of a diode
+  model too. Here it gets only the power.
+- pvlib has no tracking range or current limit of the inverter for strings. `Input` is
+  an addition, and only its own tests check it.
 - The King sky model is left out. pvlib 0.17 removes it.
 
 ## Development
@@ -93,14 +152,18 @@ fit a real plant. No measurements were compared.
 go test -race ./...
 ```
 
-To calculate the pvlib values again:
+To calculate the pvlib values or the speed again:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r tools/reference/requirements.txt
-.venv/bin/python tools/reference/generate.py
+.venv/bin/python tools/reference/generate.py # the values
+.venv/bin/python tools/compare/compare.py    # the speed, about a minute
 ```
 
 ## Licence
 
 BSD-3-Clause, the licence of pvlib python. The code is converted from pvlib, so
 [LICENSE](LICENSE) keeps its three copyright notices of 2013, 2014 and 2023.
+
+`testdata/modules.csv` holds 300 lines of the module list of the California Energy
+Commission, from the copy that comes with pvlib.
