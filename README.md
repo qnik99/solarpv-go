@@ -189,36 +189,43 @@ Neither of the two has the lighter shade of the first and last row.
 
 ## Speed
 
-The same inputs, the same models, the median time of 3 to 7 runs. 105,120 moments are a
-year in steps of 5 minutes, and 8,760 a year in hours:
+This package against pvlib, each in its own best way: any formula or shortcut may be used
+inside, as long as the inputs and the results are the same. The numbers are the middle of
+3 tests, with the lowest and the highest behind. 105,120 moments are a year in steps of
+5 minutes, and 8,760 a year in hours.
 
-| Calculation | Amount | Python | Python, 16 processes | Go without goroutines | Go with 16 goroutines |
-|---|---|---|---|---|---|
-| Position of the sun | 105,120 moments | 598 ms | 65 ms | 429 ms | 45 ms |
-| Light on a tilted panel (Perez) | 105,120 moments | 31 ms | 14.0 ms | 29 ms | 3.9 ms |
-| Tracker that turns back | 105,120 moments | 33 ms | 6.0 ms | 24 ms | 2.8 ms |
-| Best point of a module (single diode) | 105,120 moments | 151 ms | 17.3 ms | 138 ms | 10.9 ms |
-| Module from its data sheet | 400 data sheets | 1,196 ms | 159 ms | 1.7 ms | 0.7 ms |
-| Whole system, simple: one roof | 105,120 moments | 655 ms | 92 ms | 539 ms | 63 ms |
-| Whole system, double-sided rows | 8,760 moments | 70 ms | 36 ms | 51 ms | 6.7 ms |
-| Whole system, complex: two roofs and a tracker, strings, spectrum, an inverter with three inputs | 105,120 moments | 2,018 ms | 437 ms | 961 ms | 98 ms |
+| Calculation, times in ms | Amount | pvlib | pvlib, 16 processes | This package without goroutines | This package with 16 goroutines | One core: times as fast |
+|---|---|---|---|---|---|---|
+| Position of the sun | 105,120 moments | 587 (579–600) | 69.5 (65.1–75.3) | 431 (430–434) | 59.3 (58.3–59.4) | 1.36 |
+| Light on a tilted panel (Perez) | 105,120 moments | 30.0 (30.0–30.1) | 14.0 (13.9–17.5) | 30.2 (30.0–35.8) | 4.4 (4.2–5.3) | 0.99 |
+| Tracker that turns back, and its angle to the sun | 105,120 moments | 34.1 (33.9–34.1) | 7.6 (7.3–10.5) | 37.9 (37.8–38.2) | 4.7 (4.7–4.8) | 0.90 |
+| Best point of a module (single diode) | 105,120 moments | 149 (148–163) | 18.2 (17.1–18.5) | 140 (140–140) | 11.4 (11.0–11.6) | 1.07 |
+| Module from its data sheet | 420 data sheets | 1,261 (1,259–1,265) | 168 (166–169) | 2.1 (2.0–2.2) | 0.9 (0.8–0.9) | 609.04 |
+| Whole system, simple: one roof | 105,120 moments | 652 (646–653) | 92.7 (91.6–109) | 533 (530–543) | 61.8 (60.8–66.2) | 1.22 |
+| Whole system, double-sided rows | 8,760 moments | 69.6 (69.6–69.9) | 36.9 (35.4–45.2) | 50.9 (50.5–52.1) | 6.9 (6.8–7.2) | 1.37 |
+| Whole system, complex: two roofs and a tracker, strings, spectrum, an inverter with three inputs | 105,120 moments | 2,109 (2,108–2,145) | 424 (420–483) | 959 (958–981) | 97.4 (97.3–103) | 2.20 |
 
-- **On one core**, Go takes a little less time than pvlib for most calculations and half
-  the time for the complex system. pvlib works on a whole year in one call with fast
-  array operations, so there is little to gain in simple formulas.
-- **Fitting data sheets** is where the difference is large, because pvlib has to search
-  for each module in Python. These are only sheets that pvlib can fit without help.
-- **With goroutines**, Go is 7 to 13 times as fast as without for the calculations over a
-  year, on 8 cores with 16 threads. The fits are too short to gain that much.
-- **Python with 16 processes** gains a lot too, but the processes have to be started and
-  given the weather first, which is not counted here.
+- **With goroutines**, this package is 7 to 22 times as fast as pvlib in one process for a
+  year of data, and 1.2 to 5 times as fast as pvlib with 16 processes. Those have to be
+  started and given the weather first, which is not counted.
+- **Position of the sun:** its own fast cosine and fewer sines make the difference. It is
+  most of the work in the simple system and in the double-sided rows.
+- **Module from a data sheet:** pvlib gives five unknowns to a general solver, about 345
+  tries for each module. Here only two unknowns are left, about 14 tries, and the other
+  three follow directly. These are sheets that pvlib can fit without help.
+- **Complex system:** the usual `ModelChain` of pvlib calculates seven points of each diode
+  curve, and the system needs one. With a step of your own that leaves out the others,
+  pvlib takes 1,350 ms, or 216 ms with 16 processes.
+- **The other formulas** take about the same time on one core, because pvlib works on a
+  whole year in one call with fast array operations.
 
-Measured on a laptop with a Xeon W-11955M that did little else (2 to 3% busy): no CI job
-ran, and a run that met one was repeated. A second pass gave times within 5%, except for some below
-20 ms, which moved by up to 43%. pvlib 0.16.2 ran on Python 3.14 without the optional
-numba package. The sums of the results agree to 9 digits, those of the fitted modules to
-4 digits, and those of the double-sided rows to 3 digits, because pvlib shortens some sums
-there. Reading files is not counted. [tools/compare](tools/compare) does it all again.
+Before the timing, every single value has to agree. They do to 8 digits or more, and to 4
+digits for the double-sided rows, where pvlib shortens some sums. One clock times both
+sides, and the CPU time shows that one core is one core. Measured on a laptop with a Xeon
+W-11955M, 8 cores and 16 threads, that did little else (2 to 3% busy): no CI job ran, and
+a run that met one was repeated. pvlib 0.16.2 ran on Python 3.14 without the optional
+numba package, which can speed up its position of the sun. Reading files is not counted.
+[tools/compare](tools/compare) does it all again.
 
 ## How it is checked
 

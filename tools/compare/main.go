@@ -1,8 +1,8 @@
 // Command compare times this package for compare.py, which does the same with pvlib.
 //
 // It reads a table of inputs, does one calculation for each line that it receives, and
-// answers with the seconds and the sum of the results. With one worker it starts no
-// goroutines.
+// answers with the seconds and the sum of the results, or with all results. With one
+// worker it starts no goroutines.
 package main
 
 import (
@@ -34,85 +34,111 @@ func main() {
 	weather, times := table.weather()
 	place := solarpv.Place{Latitude: 52.23, Longitude: 21.01, Altitude: 110}
 	n := len(weather)
+	all := systems(place, modules[0].Module, inverter)
 
 	fmt.Println("ready")
-	for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
-		name, sheets, _ := strings.Cut(lines.Text(), " ")
-		start := time.Now()
-		var sum float64
+	calculate := func(name, sheets string) []float64 {
 		switch name {
 		case "sun":
-			sum = each(n, workers, func(i int) float64 {
-				return solarpv.SunAt(times[i], place, solarpv.AirAt(place.Altitude, weather[i].Air)).ApparentElevation
+			return each(n, 2, workers, func(i int, out []float64) {
+				sun := solarpv.SunAt(times[i], place, solarpv.AirAt(place.Altitude, weather[i].Air))
+				out[0], out[1] = sun.ApparentElevation, sun.Azimuth
 			})
 		case "light":
 			panel := solarpv.Panel{Tilt: 30, Azimuth: 200}
 			zenith, azimuth, extra := table["zenith"], table["azimuth"], table["extra"]
-			sum = each(n, workers, func(i int) float64 {
+			return each(n, 1, workers, func(i int, out []float64) {
 				sun := solarpv.SunPosition{ApparentZenith: zenith[i], Azimuth: azimuth[i]}
-				return panel.Irradiance(sun, weather[i].Light, extra[i], 0.2, solarpv.Perez).Total()
+				out[0] = panel.Irradiance(sun, weather[i].Light, extra[i], 0.2, solarpv.Perez).Total()
 			})
 		case "tracker":
 			mount, rows := solarpv.Tracker{AxisAzimuth: 180, MaxAngle: 60, Backtrack: true}, solarpv.Rows{Cover: 0.4}
 			zenith, azimuth := table["zenith"], table["azimuth"]
-			sum = each(n, workers, func(i int) float64 {
-				return mount.Toward(solarpv.SunPosition{ApparentZenith: zenith[i], Azimuth: azimuth[i]}, rows).Panel.Tilt
+			return each(n, 2, workers, func(i int, out []float64) {
+				sun := solarpv.SunPosition{ApparentZenith: zenith[i], Azimuth: azimuth[i]}
+				panel := mount.Toward(sun, rows).Panel
+				angle := panel.AngleOfIncidence(sun)
+				if zenith[i] <= 90 { // pvlib gives nothing at night
+					out[0], out[1] = panel.Tilt, angle
+				}
 			})
 		case "diode":
 			module, light, cell := modules[0].Module, table["light"], table["cell"]
-			sum = each(n, workers, func(i int) float64 { return module.At(light[i], cell[i]).MaxPower().Power() })
+			return each(n, 2, workers, func(i int, out []float64) {
+				best := module.At(light[i], cell[i]).MaxPower()
+				out[0], out[1] = best.Power(), best.Voltage
+			})
 		case "fit":
 			chosen := strings.Fields(sheets)
-			sum = each(len(chosen), workers, func(i int) float64 {
+			return each(len(chosen), 5, workers, func(i int, out []float64) {
 				module, err := solarpv.FitDatasheet(modules[number(chosen[i])].Datasheet)
 				if err != nil {
 					log.Fatal(err)
 				}
-				return module.Light
+				out[0], out[1], out[2], out[3], out[4] = module.Light, module.Saturation, module.Series, module.Shunt, module.Thermal
 			})
-		case "simple", "sides", "complex":
-			outputs, err := systems(place, modules[0].Module, inverter)[name].RunParallel(context.Background(), weather, workers)
-			if err != nil {
-				log.Fatal(err)
-			}
-			for _, out := range outputs {
-				if name == "sides" {
-					sum += out.DC
-				} else {
-					sum += math.Max(out.AC, 0)
-				}
-			}
-		default:
+		}
+		system, known := all[strings.TrimSuffix(name, "-short")]
+		if !known {
 			log.Fatalf("there is no calculation %q", name)
 		}
-		fmt.Println(time.Since(start).Seconds(), sum)
+		outputs, err := system.RunParallel(context.Background(), weather, workers)
+		if err != nil {
+			log.Fatal(err)
+		}
+		values := make([]float64, n)
+		for i, out := range outputs {
+			if name == "sides" {
+				values[i] = out.DC
+			} else {
+				values[i] = math.Max(out.AC, 0)
+			}
+		}
+		return values
+	}
+	lines := bufio.NewScanner(os.Stdin)
+	for lines.Scan() {
+		request, sheets, _ := strings.Cut(lines.Text(), " ")
+		name, show := strings.CutPrefix(request, "values:")
+		start := time.Now()
+		values := calculate(name, sheets)
+		sum := 0.0
+		for _, value := range values {
+			sum += value
+		}
+		took := time.Since(start).Seconds()
+		if show {
+			answer := bufio.NewWriter(os.Stdout)
+			for _, value := range values {
+				fmt.Fprint(answer, value, " ")
+			}
+			fmt.Fprintln(answer)
+			answer.Flush()
+			continue
+		}
+		fmt.Println(took, sum)
 	}
 }
 
-// each adds the results of work for 0 up to n. More workers take equal parts, each in a
-// goroutine.
-func each(n, workers int, work func(i int) float64) float64 {
-	part := func(from, to int) float64 {
-		sum := 0.0
+// each makes a table with the results of work for 0 up to n, size numbers for each. More
+// workers take equal parts, each in a goroutine.
+func each(n, size, workers int, work func(i int, out []float64)) []float64 {
+	values := make([]float64, n*size)
+	part := func(from, to int) {
 		for i := from; i < to; i++ {
-			sum += work(i)
+			work(i, values[i*size:(i+1)*size])
 		}
-		return sum
 	}
 	if workers == 1 {
-		return part(0, n)
+		part(0, n)
+		return values
 	}
-	sums := make([]float64, workers)
 	var group sync.WaitGroup
 	for w := range workers {
-		group.Go(func() { sums[w] = part(n*w/workers, n*(w+1)/workers) })
+		group.Go(func() { part(n*w/workers, n*(w+1)/workers) })
 	}
 	group.Wait()
-	sum := 0.0
-	for _, one := range sums {
-		sum += one
-	}
-	return sum
+	return values
 }
 
 // bare is a cover that lets all light through.
