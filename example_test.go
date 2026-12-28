@@ -3,6 +3,7 @@ package solarpv_test
 import (
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/qnik99/solarpv-go"
@@ -75,4 +76,42 @@ func ExampleInput_SeriesRange() {
 	// Output:
 	// 6 to 16 modules in a string
 	// 661 V and 24.6 A, 16279 W
+}
+
+func ExampleReadPAN() {
+	panFile, err := os.Open("testdata/module.pan")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer panFile.Close()
+	ondFile, err := os.Open("testdata/inverter.ond")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ondFile.Close()
+
+	module, err := solarpv.ReadPAN(panFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	inverter, err := solarpv.ReadOND(ondFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	input := inverter.Input(inverter.Trackers) // all of them
+	fewest, most, err := input.SeriesRange(module.Module, -20, 70)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%s: %d to %d in a string\n", module.Name, fewest, most)
+
+	source := solarpv.Strings{Module: module.Module, Series: 26, Parallel: 20, Input: input}
+	point := source.Operate(900, 50)
+	dc := []solarpv.DC{{Power: point.Power(), Voltage: point.Voltage}}
+	fmt.Printf("%.1f kW of DC, %.1f kW of AC in air of 30 °C\n", point.Power()/1000, inverter.Inverter.ACAt(dc, 30)/1000)
+	fmt.Printf("at most %.1f kW of AC in air of 55 °C\n", inverter.Inverter.ACAt(dc, 55)/1000)
+	// Output:
+	// ET SOLAR ET-M772BH550GL: 15 to 27 in a string
+	// 238.7 kW of DC, 235.0 kW of AC in air of 30 °C
+	// at most 157.5 kW of AC in air of 55 °C
 }

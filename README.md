@@ -54,8 +54,23 @@ About one data sheet in five has no exact answer: no single diode module gives a
 its rounded values. `FitDatasheet` then returns an error and never a poor fit.
 `ReadCECModules` reads the public list of the California Energy Commission, which
 has fitted values for more than 20,000 modules, and `ReadCECInverters` the one of
-inverters. `PVsystModule` takes the values of a
-PAN file.
+inverters.
+
+**Files of PVsyst.** `ReadPAN` and `ReadOND` read the files that makers give for their
+modules and inverters:
+
+```go
+module, err := solarpv.ReadPAN(panFile) // any io.Reader
+inverter, err := solarpv.ReadOND(ondFile)
+system.Inverter = inverter.Inverter // its curves, and less power in hot air
+system.Arrays[0].Cover = module.Cover
+system.Arrays[0].Source = solarpv.Strings{Module: module.Module, Series: 26, Parallel: 20,
+	Input: inverter.Input(12)} // these strings use 12 trackers
+```
+
+A file can disagree with its own data sheet. The sample module loses 0.30% of its power for
+each °C by its values and 0.34% by its data sheet, which is 1.7% less power at 60 °C.
+`module.Module.WithPowerChange(module.PowerChange)` follows the data sheet.
 
 **Trackers, shade and double-sided panels.** Any array can have rows that shade each
 other, a horizon, and panels with two active sides:
@@ -128,6 +143,7 @@ difference from year to year from the energy of real years.
 
 | Step | Models | In pvlib |
 |---|---|---|
+| Files of modules and inverters | PAN and OND of PVsyst | `iotools.read_panond` |
 | Weather files | EPW, TMY3, typical years of PVGIS (CSV and EPW) | `iotools` |
 | Position of the sun | Solar position algorithm of NREL | `solarposition.spa_python` |
 | Light above the atmosphere | Spencer | `irradiance.get_extra_radiation` |
@@ -162,10 +178,11 @@ difference from year to year from the energy of real years.
 | Light from the ground | The same all year, or by moment, for example with snow; lakes | `albedo.inland_water_dvoracek` |
 | Energy over the years | Steady ageing before the inverter, P50, P90 and any other chance | none |
 | Inverter with a curve for each voltage | Sandia, with one or more trackers | `inverter.sandia`, `inverter.sandia_multi` |
+| Inverter by measured points | As in PVsyst: up to its limit for the temperature of the air | none |
 
 **Not included.** pvlib has these, and this package does not:
 
-- PVsyst files of modules and inverters (PAN and OND), and the extra losses of thin film
+- the extra losses of thin film: `ReadPAN` refuses amorphous modules
 - modules from laboratory measurements (IEC 61853) and from measured curves
 - finding clear moments in measured light
 - the smoother power of a large plant when clouds pass
@@ -252,6 +269,10 @@ numba package, which can speed up its position of the sun. Reading files is not 
   usual way. When they multiply, P90 moves by up to 0.4% and P99 by up to 3%. A published
   P90 comes out right, and each year is the same as a whole run with panels of that age.
 - **Weather files:** four files of four formats give the values that pvlib reads.
+- **Files of PVsyst:** one PAN and one OND file, both from the tests of pvlib. All values are
+  the ones that pvlib reads. 300 points of the module agree with pvlib, and 500 moments of
+  the inverter with the same rules in scipy. The curves give the efficiencies that PVsyst
+  wrote into the file. No results of PVsyst itself were compared.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
 - **Whole systems:** four systems on four latitudes, and one with strings, agree with
@@ -304,6 +325,12 @@ fit a real plant. No measurements were compared.
   the inverter is taken to find the best of several maxima, which not every one does.
 - pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
   check.
+- pvlib's `read_panond` gives the values of a PAN or OND file as they are. `ReadPAN` and
+  `ReadOND` make a module and an inverter of them. A PAN file has no light and saturation
+  current: they come from its short circuit and open circuit, and the power has to agree
+  with the data sheet within 2%.
+- The help of PVsyst does not say what an inverter does outside of its three voltages, or in
+  air above its last temperature. Here the outer curve and the last limit stay.
 - pvlib has no tracking range or current limit of the inverter for strings. `Input` is
   an addition, and only its own tests check it.
 - The King sky model is left out. pvlib 0.17 removes it.
@@ -328,4 +355,5 @@ BSD-3-Clause, the licence of pvlib python. The code is converted from pvlib, so
 [LICENSE](LICENSE) keeps its three copyright notices of 2013, 2014 and 2023.
 
 `testdata/modules.csv` holds 300 lines of the module list of the California Energy
-Commission, from the copy that comes with pvlib.
+Commission, from the copy that comes with pvlib. The samples of weather files, `module.pan`
+and `inverter.ond` come from pvlib and its tests.

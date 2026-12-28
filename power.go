@@ -80,8 +80,9 @@ func (l Losses) Total() float64 {
 	return (1 - left) * 100
 }
 
-// Inverter turns the DC power of its arrays into AC power: [RatedInverter] or
-// [SandiaInverter].
+// Inverter turns the DC power of its arrays into AC power: [RatedInverter],
+// [SandiaInverter] or [CurveInverter]. One with a method ACAt(arrays []DC, air float64)
+// float64 gets the temperature of the air in °C too.
 type Inverter interface {
 	// AC is the AC power in W. It must not keep or change the arrays.
 	AC(arrays []DC) float64

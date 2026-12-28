@@ -31,7 +31,7 @@ func TestManyGoroutinesShareOneSystem(t *testing.T) {
 	weather := madeUpWeather(600)
 	tracker, rows := fields()
 	rows.Arrays[0].Horizon = Horizon{{90, 5}, {270, 12}}
-	for number, system := range append(append(chainSystems(), roof(t), tracker, rows, sandiaRoofs(t), shadedRoof(t), fieldOfTrackers()), doubleSided()...) {
+	for number, system := range append(append(chainSystems(), roof(t), pvsystRoof(t), tracker, rows, sandiaRoofs(t), shadedRoof(t), fieldOfTrackers()), doubleSided()...) {
 		want, err := system.Run(weather)
 		if err != nil {
 			t.Fatal(err)
