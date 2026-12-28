@@ -105,13 +105,13 @@ func ExampleReadPAN() {
 	}
 	fmt.Printf("%s: %d to %d in a string\n", module.Name, fewest, most)
 
-	source := solarpv.Strings{Module: module.Module, Series: 26, Parallel: 20, Input: input}
+	source := solarpv.Strings{Module: module.Module, Series: 22, Parallel: 12, Input: input}
 	point := source.Operate(900, 50)
 	dc := []solarpv.DC{{Power: point.Power(), Voltage: point.Voltage}}
 	fmt.Printf("%.1f kW of DC, %.1f kW of AC in air of 30 °C\n", point.Power()/1000, inverter.Inverter.ACAt(dc, 30)/1000)
 	fmt.Printf("at most %.1f kW of AC in air of 55 °C\n", inverter.Inverter.ACAt(dc, 55)/1000)
 	// Output:
-	// ET SOLAR ET-M772BH550GL: 15 to 27 in a string
-	// 238.7 kW of DC, 235.0 kW of AC in air of 30 °C
-	// at most 157.5 kW of AC in air of 55 °C
+	// Example Modules EX-M108: 8 to 25 in a string
+	// 95.6 kW of DC, 94.1 kW of AC in air of 30 °C
+	// at most 67.5 kW of AC in air of 55 °C
 }

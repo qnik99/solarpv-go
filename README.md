@@ -70,12 +70,13 @@ module, err := solarpv.ReadPAN(panFile) // any io.Reader
 inverter, err := solarpv.ReadOND(ondFile)
 system.Inverter = inverter.Inverter // its curves, and less power in hot air
 system.Arrays[0].Cover = module.Cover
-system.Arrays[0].Source = solarpv.Strings{Module: module.Module, Series: 26, Parallel: 20,
-	Input: inverter.Input(12)} // these strings use 12 trackers
+system.Arrays[0].Source = solarpv.Strings{Module: module.Module, Series: 22, Parallel: 12,
+	Input: inverter.Input(10)} // these strings use 10 trackers
 ```
 
-A file can disagree with its own data sheet. The sample module loses 0.30% of its power for
-each °C by its values and 0.34% by its data sheet, which is 1.7% less power at 60 °C.
+A file can disagree with its own data sheet. A real module in the tests of pvlib loses 0.30%
+of its power for each °C by its values and 0.34% by its data sheet, which is 1.7% less power
+at 60 °C.
 `module.Module.WithPowerChange(module.PowerChange)` follows the data sheet.
 
 **Trackers, shade and double-sided panels.** Any array can have rows that shade each
@@ -275,10 +276,11 @@ numba package, which can speed up its position of the sun. Reading files is not 
   usual way. When they multiply, P90 moves by up to 0.4% and P99 by up to 3%. A published
   P90 comes out right, and each year is the same as a whole run with panels of that age.
 - **Weather files:** four files of four formats give the values that pvlib reads.
-- **Files of PVsyst:** one PAN and one OND file, both from the tests of pvlib. All values are
-  the ones that pvlib reads. 300 points of the module agree with pvlib, and 500 moments of
-  the inverter with the same rules in scipy. The curves give the efficiencies that PVsyst
-  wrote into the file. No results of PVsyst itself were compared.
+- **Files of PVsyst:** one PAN and one OND file with invented products. All values are the ones
+  that pvlib reads. 300 points of the module agree with pvlib, and 500 moments of the
+  inverter with the same rules in scipy. The two real files in the tests of pvlib pass the
+  same checks, and their curves give the efficiencies that PVsyst wrote into them. They are
+  not part of this repository. No results of PVsyst itself were compared.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
 - **Whole systems:** four systems on four latitudes, and one with strings, agree with
@@ -355,6 +357,10 @@ python3 -m venv .venv && .venv/bin/pip install -r tools/reference/requirements.t
 .venv/bin/python tools/compare/compare.py    # the speed, about three minutes
 ```
 
+Set `PVLIB_TESTS` to the folder `tests` in the source of pvlib to make the samples of weather
+files again. This also copies its two real PAN and OND files to `testdata/local`, which Git
+ignores, and `go test` then checks them too.
+
 ## Licence
 
 BSD-3-Clause, the licence of pvlib python. The code is converted from pvlib, so
@@ -378,10 +384,10 @@ copies in pvlib python and its tests:
 | `typical.pvgis`, `typical.epw` | Data and calculations based on [PVGIS](https://joint-research-centre.ec.europa.eu/photovoltaic-geographical-information-system-pvgis_en) – © European Union, Joint Research Centre |
 | `typical.tmy3`, `cold.tmy3` | NREL, National Solar Radiation Data Base, typical years TMY3: Wilcox and Marion, [NREL/TP-581-43156](https://www.osti.gov/biblio/928611), 2008 |
 | `turbidity.csv`, `turbidity_months.csv` | World map of turbidity of [SoDa](https://www.soda-pro.com/help/general-knowledge/linke-turbidity-factor), by Remund and others |
-| `module.pan`, `inverter.ond` | Files of the makers ET Solar and ChintPower for PVsyst |
 
-The weather files and the lists are shortened. The other tables are values that pvlib
-calculated, some of them from these samples.
+The weather files and the lists are shortened. The products in `module.pan` and
+`inverter.ond` are invented. The other tables are values that pvlib calculated, some of them
+from these samples.
 
 PVsyst is software of PVsyst SA. This project only reads its files. It is not connected with
 PVsyst SA, the pvlib project, or any other maker, laboratory or authority named here, and

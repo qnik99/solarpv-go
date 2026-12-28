@@ -685,16 +685,24 @@ def files():
 
 
 def components():
-    """The PAN and the OND file in the tests of pvlib (its source), what pvlib reads from them, and their curves."""
+    """The invented PAN and OND file: what pvlib reads from them, and their curves. With the source of pvlib, the same for its two real files.
+    Those stay on this computer, in testdata/local, where the Go tests find them."""
+    component_tables("")
     if "PVLIB_TESTS" not in os.environ:
-        print("components: skipped, PVLIB_TESTS is not set to the tests in the source of pvlib")
+        print("components: only the invented files, PVLIB_TESTS is not set to the tests in the source of pvlib")
         return
     tests = pathlib.Path(os.environ["PVLIB_TESTS"]) / "data"
-    read = {}
+    (OUT / "local").mkdir(exist_ok=True)
     for name, source in (("module.pan", "ET-M772BH550GL.PAN"), ("inverter.ond", "CPS SCH275KTL-DO-US-800-250kW_275kVA_1.OND")):
-        shutil.copyfile(tests / source, OUT / name)
-        read[name] = iotools.read_panond(OUT / name, encoding="utf-8-sig")
-        (OUT / f"{name.replace('.', '_')}.json").write_text(json.dumps(read[name], indent=1) + "\n", encoding="utf-8")
+        shutil.copyfile(tests / source, OUT / "local" / name)
+    component_tables("local/")
+
+
+def component_tables(folder):
+    read = {}
+    for name in ("module.pan", "inverter.ond"):
+        read[name] = iotools.read_panond(OUT / f"{folder}{name}", encoding="utf-8-sig")
+        (OUT / f"{folder}{name.replace('.', '_')}.json").write_text(json.dumps(read[name], indent=1) + "\n", encoding="utf-8")
 
     m, n = read["module.pan"]["PVObject_"], 300
     # The curve goes through the short circuit and the open circuit: two linear equations for the light and the saturation current.
@@ -705,26 +713,26 @@ def components():
     values = pvsystem.calcparams_pvsyst(irradiance_, cell, alpha_sc=m["muISC"] / 1000, gamma_ref=m["Gamma"], mu_gamma=m["muGamma"], I_L_ref=light, I_o_ref=saturation,
                                         R_sh_ref=m["RShunt"], R_sh_0=m["Rp_0"], R_s=m["RSerie"], cells_in_series=m["NCelS"], R_sh_exp=m["Rp_Exp"], EgRef=1.12)
     best = pvsystem.singlediode(*values)
-    write("module_pan", irradiance=irradiance_, cell=cell, power=best["p_mp"], short=best["i_sc"], open=best["v_oc"])
+    write(f"{folder}module_pan", irradiance=irradiance_, cell=cell, power=best["p_mp"], short=best["i_sc"], open=best["v_oc"])
 
     i, n = read["inverter.ond"]["PVObject_"], 500
     c = i["Converter"]
     points = [np.array([c[f"ProfilPIOV{k}"][f"Point_{j + 1}"] for j in range(c[f"ProfilPIOV{k}"]["NPtsEff"])]) for k in (1, 2, 3)]
-    for p in points:
-        p[0, 0] = max(p[0, 0], 0)
+    volts, start, most = np.array(c["VNomEff"][:3]), c["PSeuil"], min(p[-1, 0] for p in points)
 
     def output(total, voltage):
         """The three curves at the power, and the parabola through them at the voltage."""
         at = np.array([np.interp(total, p[:, 0], p[:, 1]) for p in points])
-        volts = np.array(c["VNomEff"][:3])
         return np.array([interpolate.interp1d(volts, at[:, k], kind="quadratic")(np.clip(v, volts[0], volts[-1])) for k, v in enumerate(voltage)])
 
-    total, share = mixed(0, 278000, n, 0, 499, 500, 12850.8, 253138.9), mixed(0, 1, n, 0, 1)
-    first, second, air = mixed(500, 1500, n, 880, 1174, 1300), mixed(500, 1500, n), mixed(-20, 70, n, 40, 45, 47.5, 50, 55, 60, 65)
+    warm = np.array([c["TPMax"], c["TPNom"], c["TPLim1"], c["TPLimAbs"]])
+    total, share = mixed(0, most, n, 0, start - 1, start, points[1][1, 0], points[1][-2, 0], most), mixed(0, 1, n, 0, 1)
+    first, second = mixed(volts[0] * 0.6, volts[-1] * 1.2, n, *volts), mixed(volts[0] * 0.6, volts[-1] * 1.2, n)
+    air = mixed(-20, 70, n, *warm, *((warm[1:] + warm[:-1]) / 2), 65)
     ac = share * output(total, first) + (1 - share) * output(total, second)
-    limit = np.interp(air, [c["TPMax"], c["TPNom"], c["TPLim1"], c["TPLimAbs"]], np.array([c["PMaxOUT"], c["PNomConv"], c["PLim1"], c["PLimAbs"]]) * 1000)
-    ac = np.where(total < c["PSeuil"], -i["Night_Loss"], np.minimum(ac, limit))
-    write("inverter_ond", total=total, share=share, first=first, second=second, air=air, ac=ac)
+    limit = np.interp(air, warm, np.array([c["PMaxOUT"], c["PNomConv"], c["PLim1"], c["PLimAbs"]]) * 1000)
+    ac = np.where(total < start, -i["Night_Loss"], np.minimum(ac, limit))
+    write(f"{folder}inverter_ond", total=total, share=share, first=first, second=second, air=air, ac=ac)
 
 
 if __name__ == "__main__":

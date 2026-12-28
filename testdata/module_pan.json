@@ -2,58 +2,47 @@
  "PVObject_": {
   "PVObject_": "pvModule",
   "Version": 7.2,
-  "Flags": "$00900243",
+  "Flags": "$00000001",
   "PVObject_Commercial": {
    "PVObject_Commercial": "pvCommercial",
-   "Comment": "ET SOLAR",
-   "Flags": "$0041",
-   "Manufacturer": "ET SOLAR",
-   "Model": "ET-M772BH550GL",
-   "DataSource": "Manufacturer 2021",
-   "YearBeg": 2021,
-   "Width": 1.134,
-   "Height": 2.278,
-   "Depth": 0.035,
-   "Weight": 32.0,
-   "NPieces": 100,
-   "PriceDate": "06/04/22 12:39"
+   "Comment": [
+    "Invented for the tests of solarpv-go",
+    " no real product"
+   ],
+   "Manufacturer": "Example Modules",
+   "Model": "EX-M108",
+   "DataSource": "Invented 2026",
+   "YearBeg": 2026,
+   "Width": 1.13,
+   "Height": 1.72,
+   "Depth": 0.03,
+   "Weight": 24.5
   },
   "End of PVObject pvCommercial": null,
   "Technol": "mtSiMono",
-  "NCelS": 72,
+  "NCelS": 54,
   "NCelP": 2,
   "NDiode": 3,
-  "SubModuleLayout": "slTwinHalfCells",
   "FrontSurface": "fsARCoating",
   "GRef": 1000,
   "TRef": 25.0,
-  "PNom": 550.0,
-  "PNomTolUp": 0.9,
-  "BifacialityFactor": 0.7,
-  "Isc": 14.0,
-  "Voc": 49.9,
-  "Imp": 13.11,
-  "Vmp": 41.96,
-  "muISC": 7.28,
-  "muVocSpec": -128.0,
-  "muPmpReq": -0.34,
-  "RShunt": 300,
-  "Rp_0": 2000,
+  "PNom": 434.0,
+  "BifacialityFactor": 0.75,
+  "Isc": 14.2,
+  "Voc": 38.7,
+  "Imp": 13.49,
+  "Vmp": 32.18,
+  "muISC": 6.4,
+  "muVocSpec": -95.0,
+  "muPmpReq": -0.35,
+  "RShunt": 420,
+  "Rp_0": 1700,
   "Rp_Exp": 5.5,
-  "RSerie": 0.203,
-  "Gamma": 0.98,
-  "muGamma": -0.0001,
+  "RSerie": 0.155,
+  "Gamma": 1.03,
+  "muGamma": -0.0002,
   "VMaxIEC": 1500,
   "VMaxUL": 1500,
-  "Absorb": 0.9,
-  "ARev": 3.2,
-  "BRev": 16.716,
-  "RDiode": 0.01,
-  "VRevDiode": -0.7,
-  "IMaxDiode": 30.0,
-  "AirMassRef": 1.5,
-  "CellArea": 165.1,
-  "SandiaAMCorr": 50.0,
   "PVObject_IAM": {
    "PVObject_IAM": "pvIAM",
    "Flags": "$00",
@@ -61,43 +50,42 @@
    "IAMProfile": {
     "IAMProfile": "TCubicProfile",
     "NPtsMax": 9,
-    "NPtsEff": 9,
-    "LastCompile": "$B18D",
+    "NPtsEff": 8,
     "Mode": 3,
     "Point_1": [
      0.0,
      1.0
     ],
     "Point_2": [
-     20.0,
+     25.0,
      1.0
     ],
     "Point_3": [
-     30.0,
-     1.0
+     45.0,
+     0.995
     ],
     "Point_4": [
-     40.0,
-     0.99
+     55.0,
+     0.975
     ],
     "Point_5": [
-     50.0,
-     0.98
+     65.0,
+     0.93
     ],
     "Point_6": [
-     60.0,
-     0.96
+     75.0,
+     0.81
     ],
     "Point_7": [
-     70.0,
-     0.89
+     85.0,
+     0.42
     ],
     "Point_8": [
-     80.0,
-     0.66
+     90.0,
+     0.0
     ],
     "Point_9": [
-     90.0,
+     0.0,
      0.0
     ]
    },
