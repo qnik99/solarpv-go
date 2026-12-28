@@ -38,22 +38,48 @@ func (r Rows) Shaded(sun SunPosition, stand Stand) float64 {
 	return math.Min(shaded, 1)
 }
 
-// SkyLoss is the share of the diffuse light of the sky that the next row hides, by
-// Passias and Källbäck (1984), on average over the row.
-func (r Rows) SkyLoss(stand Stand) float64 {
-	return 1 - square(cosd(r.hiddenSky(stand.Rotation)/2))
+// The rows count as endless and even, which makes the light between them exact
+// geometry: every formula below follows from lengths of strings between the edges
+// (Hottel). The height of the panels above the ground then has no effect.
+
+// skyView is how much of an even sky a side of a row sees, on average, from 0 to 1.
+// The tilt is from the ground, from 0 to 180 degrees. What it sees of the ground
+// between the rows is skyView of 180 minus the tilt.
+func (r Rows) skyView(tilt float64) float64 {
+	if r.Cover == 0 {
+		return (1 + cosd(tilt)) / 2
+	}
+	distance := 1 / (r.Cover * cosd(r.Slope)) // from row to row along the ground, in widths of a row
+	return (1 + distance - math.Sqrt(math.Max(distance*distance-2*distance*cosd(tilt)+1, 0))) / 2
 }
 
-// hiddenSky is the mean angle above the ground behind which the next row stands.
-func (r Rows) hiddenSky(rotation float64) float64 {
-	tilt := math.Abs(rotation - r.Slope)
-	if r.Cover == 0 || near(tilt, 0) {
-		return 0
+// skyLeft is the share of the diffuse light of the sky that the next row leaves.
+func (r Rows) skyLeft(tilt float64) float64 {
+	alone := (1 + cosd(tilt)) / 2
+	if r.Cover == 0 || near(alone, 0) {
+		return 1
 	}
-	sin, cos := sind(tilt), cosd(tilt)
-	distance := 1 / (r.Cover * cosd(r.Slope)) // in widths of a row
-	return math.Max(0, distance*sin*(math.Log(distance)-math.Log(math.Abs(2*distance*cos-distance*distance-1))/2)+
-		(distance*cos-1)*(math.Atan((distance*cos-1)/(distance*sin))-math.Atan(cos/sin))) / radian
+	return r.skyView(tilt) / alone
+}
+
+// tilt is the angle between the panels and the ground.
+func (r Rows) tilt(stand Stand) float64 { return math.Abs(stand.Rotation - r.Slope) }
+
+// groundLight is the light that reaches the ground between the rows, on average, in
+// W/m². A hidden sun gives none of its direct light.
+func (r Rows) groundLight(sun SunPosition, stand Stand, light Sunlight, hidden bool) float64 {
+	direct := math.Max(light.Global-light.Diffuse, 0)
+	sky, shade := 1.0, 0.0
+	if r.Cover > 0 {
+		cover := r.Cover * cosd(r.Slope)
+		sky = 1 - cover*(r.skyView(r.tilt(stand))+r.skyView(180-r.tilt(stand)))
+		across := sunAcross(sun, stand.AxisTilt, stand.AxisAzimuth)
+		shade = math.Min(math.Abs(cosd(stand.Rotation-across)/cosd(across-r.Slope))*cover, 1)
+	}
+	if hidden {
+		shade = 1
+	}
+	return light.Global - direct*shade - light.Diffuse*(1-sky)
 }
 
 // Blocked is the share of the direct light on the parts without shade that is lost

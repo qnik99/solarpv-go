@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pvlib
 from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, shading, solarposition, temperature, tracking
+from pvlib.bifacial import utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
 from pvlib.modelchain import ModelChain
@@ -266,8 +267,14 @@ def rows():
              slope=mixed(-20, 20, n, *([0] * 400)), up=random.integers(1, 7, n), beside=random.integers(1, 5, n))
     c["shaded"] = shading.shaded_fraction1d(c["zenith"], c["sun_azimuth"], c["axis_azimuth"], c["rotation"], collector_width=c["cover"],
                                             pitch=1.0, axis_tilt=c["axis_tilt"], cross_axis_slope=c["slope"])
-    c["hidden"] = shading.masking_angle_passias(np.abs(c["rotation"]), c["cover"])  # for flat ground
-    c["sky_loss"] = shading.sky_diffuse_passias(c["hidden"])
+    tilt = np.abs(c["rotation"])
+    phi = shading.projected_solar_zenith_angle(c["zenith"], c["sun_azimuth"], c["axis_tilt"], c["axis_azimuth"])
+    # For flat ground. The height has no effect with enough rows.
+    each = [(t, r, p, g) for t, r, p, g in zip(tilt, c["rotation"], phi, c["cover"])]
+    c["row_sky"] = [utils.vf_row_sky_2d_integ(t, g) for t, _, _, g in each]
+    c["row_ground"] = [utils.vf_row_ground_2d_integ(t, g) for t, _, _, g in each]
+    c["ground_sky"] = [utils.vf_ground_sky_2d_integ(t, g, 0.5, 1.0, max_rows=2000) for t, _, _, g in each]
+    c["ground_sun"] = [utils._unshaded_ground_fraction(r, p, g, max_rows=50) for _, r, p, g in each]
     # With direct light alone, the loss is the share of it that is lost.
     c["loss"] = shading.direct_martinez(1000, 1000, c["shaded"], np.ceil(c["shaded"] * c["up"]) * c["beside"], c["up"] * c["beside"])
     write("rows", **c)
@@ -307,9 +314,14 @@ def field():
     shaded = shading.shaded_fraction1d(sun["apparent_zenith"], sun["azimuth"], azimuth - 90, tilt, collector_width=cover, pitch=1.0)
     shaded = shaded.where(shaded > 1e-9, 0)
     direct = irradiance.beam_component(tilt, azimuth, sun["apparent_zenith"], sun["azimuth"], weather["dni"]) * (1 - shaded)
-    loss = shading.sky_diffuse_passias(shading.masking_angle_passias(tilt, cover))
-    diffuse = (sky["poa_circumsolar"] * (1 - shaded) + (sky["poa_isotropic"] + sky["poa_horizon"]).clip(lower=0) * (1 - loss)).fillna(0) \
-        + irradiance.get_ground_diffuse(tilt, ghi, 0.25)
+    phi = shading.projected_solar_zenith_angle(sun["apparent_zenith"], sun["azimuth"], 0, azimuth - 90)
+    left = utils.vf_row_sky_2d_integ(tilt, cover) / ((1 + np.cos(np.radians(tilt))) / 2)
+    lit = utils._unshaded_ground_fraction(tilt, phi.to_numpy(), cover, max_rows=50, max_zenith=90)
+    bright = 0.25 * (lit * (ghi - weather["dhi"]) + utils.vf_ground_sky_2d_integ(tilt, cover, 0.5, 1.0, max_rows=2000) * weather["dhi"])
+    # The closed form, because vf_row_ground_2d_integ is not exact.
+    view = (1 + 1 / cover - np.sqrt(1 / cover**2 + 2 / cover * np.cos(np.radians(tilt)) + 1)) / 2
+    diffuse = (sky["poa_circumsolar"] * (1 - shaded) + (sky["poa_isotropic"] + sky["poa_horizon"]) * left).clip(lower=0).fillna(0) \
+        + bright * view
     blocks = 1 - np.ceil(shaded * up) * beside / (1 + up * beside)
     inside = direct * blocks * iam.physical(aoi) + diffuse
     cell = temperature.sapm_cell(direct + diffuse, weather["temp_air"], weather["wind_speed"], **rack)

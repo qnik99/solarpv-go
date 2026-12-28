@@ -98,16 +98,19 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 	extraterrestrial := Extraterrestrial(w.Time)
 	for i, a := range s.Arrays {
 		stand := a.Mount.Toward(out.Sun, a.Rows)
-		light := stand.Panel.Irradiance(out.Sun, w.Light, extraterrestrial, s.Albedo, s.Sky)
+		hidden := a.Horizon.Hides(out.Sun)
 		shaded := a.Rows.Shaded(out.Sun, stand)
-		if a.Horizon.Hides(out.Sun) {
+		if hidden {
 			shaded = 1
 		}
-		if shaded > 0 || a.Rows.Cover > 0 {
+		sky := stand.Panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky)
+		tilt := a.Rows.tilt(stand)
+		light := PanelIrradiance{
+			Direct: math.Max(w.Light.Direct*stand.Panel.Facing(out.Sun), 0) * (1 - shaded),
 			// The bright sky around the sun is hidden together with the sun.
-			around := stand.Panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky).AroundSun
-			light.Direct *= 1 - shaded
-			light.Sky = around*(1-shaded) + math.Max(light.Sky-around, 0)*(1-a.Rows.SkyLoss(stand))
+			Sky: math.Max(sky.AroundSun*(1-shaded)+(sky.Total-sky.AroundSun)*a.Rows.skyLeft(tilt), 0),
+			// The ground is as bright everywhere, so its light depends only on the view.
+			Ground: s.Albedo * a.Rows.groundLight(out.Sun, stand, w.Light, hidden) * a.Rows.skyView(180-tilt),
 		}
 		inside := light.Direct*(1-a.Rows.Blocked(shaded))*a.Cover.Transmits(stand.Panel.AngleOfIncidence(out.Sun)) + light.Diffuse()
 		warmth := a.Heating.CellTemperature(light.Total(), w.Air, w.Wind)

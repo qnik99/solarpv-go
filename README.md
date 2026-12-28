@@ -84,7 +84,7 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez | `irradiance.get_sky_diffuse` |
 | Trackers with one axis | With and without turning back, on flat or sloping ground | `tracking.singleaxis` |
 | Shade of the next row on direct light | Anderson and Jensen, with blocks by Martínez-Moreno | `shading.shaded_fraction1d`, `shading.direct_martinez` |
-| Shade of the next row on the light of the sky | Passias and Källbäck | `shading.masking_angle_passias` |
+| Light of the sky and the ground between rows | Exact geometry for endless even rows | `bifacial.infinite_sheds` |
 | Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz | `iam` |
 | Cell temperature | Sandia, Faiman, PVsyst, Ross | `temperature` |
 | Voltage and current of a module | Single diode: De Soto, CEC, PVsyst | `pvsystem.calcparams_*`, `pvsystem.singlediode` |
@@ -92,8 +92,10 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | DC power, losses, inverter | PVWatts version 5, low light by Marion | `pvsystem`, `inverter` |
 
 **Not included:** panels with two active sides, shade that covers only a part of an
-array (a chimney or a near tree), trackers with two axes, snow, dirt or ageing over time, the Sandia module model, the extra losses of
-thin film in PVsyst, spectral effects, clear-sky models and weather downloads.
+array (a chimney or a near tree), the lighter shade of the first and last row,
+trackers with two axes, snow, dirt or ageing over time, the Sandia module model, the
+extra losses of thin film in PVsyst, spectral effects, clear-sky models and weather
+downloads.
 
 ## Many goroutines
 
@@ -146,8 +148,9 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
   pvlib's `ModelChain` for one day of each month.
 - **Trackers and rows:** 1,500 positions of a tracker and 1,500 of rows agree with pvlib,
   and so do whole systems with a tracker and with shaded rows.
-- **Without pvlib:** the shade agrees with rays from 2,000 points of each row. A tracker
-  that turns back leaves no shade.
+- **Without pvlib:** the shade, the view of the sky and the light on the ground agree with
+  rays from many points, on flat and sloping ground. A tracker that turns back leaves no
+  shade.
 - **Against the report:** the sun position gives the worked example in the report of
   its algorithm (NREL/TP-560-34302).
 
@@ -166,6 +169,9 @@ fit a real plant. No measurements were compared.
   model too. Here it gets only the power.
 - pvlib leaves it to you to put shade and output together. Here `Run` does it. The
   bright sky around the sun disappears together with the sun.
+- Rows hide more of the sky here than by pvlib's `shading.sky_diffuse_passias`: 7.7% and
+  not 1.3% for panels at 30 degrees that cover 60% of the ground. Traced rays and
+  pvlib's own model for double-sided panels also give 7.7%.
 - At night a tracker stands flat. pvlib gives "not a number".
 - pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
   check.

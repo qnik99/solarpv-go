@@ -41,9 +41,16 @@ func TestRowsMatchPvlib(t *testing.T) {
 		shaded := rows.Shaded(r.sun(), stand)
 		c.near("shaded share", shaded, r["shaded"], 1e-8, r)
 		c.near("loss with blocks", 1-(1-shaded)*(1-rows.Blocked(shaded)), r["loss"], 1e-8, r)
+
 		rows.Slope = 0
-		c.near("hidden angle", rows.hiddenSky(r["rotation"]), r["hidden"], 1e-8, r)
-		c.near("sky loss", rows.SkyLoss(stand), r["sky_loss"], 1e-9, r)
+		tilt := rows.tilt(stand)
+		c.near("view of the sky", rows.skyView(tilt), r["row_sky"], 1e-9, r)
+		c.near("view of the ground", rows.skyView(180-tilt), r["row_ground"], 1e-3, r) // pvlib is not exact here
+		// The light on the ground, once with the light of the sky and once with the sun.
+		c.near("sky over the ground", rows.groundLight(r.sun(), stand, Sunlight{Global: 1, Diffuse: 1}, false), r["ground_sky"], 1e-6, r)
+		if math.Abs(sunAcross(r.sun(), stand.AxisTilt, stand.AxisAzimuth)) < 85 { // pvlib stops there
+			c.near("sun on the ground", rows.groundLight(r.sun(), stand, Sunlight{Global: 1}, false), r["ground_sun"], 1e-9, r)
+		}
 	}
 }
 
@@ -61,8 +68,8 @@ func fields() (tracker, rows System) {
 		a.Source, a.Cover, a.Heating = Rated{Power: 100000, Temperature: -0.0035}, PlainGlass(), OpenRackGlassGlass()
 		return System{Place: Place{38.7, -4.1, 600}, Albedo: 0.25, Sky: Perez, Arrays: []Array{a}, Losses: PVWattsLosses(), Inverter: PVWattsInverter(90000)}
 	}
-	// pvlib's ModelChain knows no shade on a tracker, and with backtracking there is
-	// none of direct light. The rows still hide a part of the sky, which is tested
+	// pvlib's ModelChain knows no rows. With backtracking there is no shade on direct
+	// light, but the rows still hide a part of the sky and the ground, which is tested
 	// with the fixed panels.
 	return base(Array{Mount: unshaded{Tracker{0, 180, 55, true}, Rows{Cover: 0.4}}}),
 		base(Array{Mount: Panel{30, 180}, Rows: Rows{Cover: 0.6, BlocksUp: 2, BlocksBeside: 3}})
@@ -166,21 +173,81 @@ func TestShadeByRays(t *testing.T) {
 	}
 }
 
-// Without pvlib: the mean of the hidden angle over many points of a row.
-func TestHiddenSkyIsTheMean(t *testing.T) {
+// Without pvlib: the view of the sky by rays, for flat and for sloping ground. The
+// numbers of rays in a direction follow the cosine, as even light does.
+func TestSkyByRays(t *testing.T) {
 	for _, rows := range []Rows{{Cover: 0.3}, {Cover: 0.6}, {Cover: 0.5, Slope: 8}, {Cover: 0.5, Slope: -12}} {
-		for _, rotation := range []float64{-50, 10, 30, 75} {
-			const points = 20000
-			mean := 0.0
+		for _, tilt := range []float64{5, 30, 75, 90, 150} {
+			const points, angles = 300, 1000
+			distance, free := 1/(rows.Cover*cosd(rows.Slope)), 0
 			for i := range points {
-				above := 1 - (float64(i)+0.5)/points // the part of the row above this point
-				tilt := math.Abs(rotation - rows.Slope)
-				cover := rows.Cover * cosd(rows.Slope)
-				mean += math.Atan2(cover*above*sind(tilt), 1-cover*above*cosd(tilt)) / radian / points
+				at := (float64(i) + 0.5) / points // on the row, from its lower edge
+				for j := range angles {
+					angle := math.Asin(2*(float64(j)+0.5)/angles-1) / radian // from the normal of the panel
+					// The panel faces +x. The next row starts at x = distance.
+					right, up := sind(tilt+angle), cosd(tilt+angle)
+					if up <= 0 {
+						continue // to the ground
+					}
+					fromX, fromY := distance+at*cosd(tilt), -at*sind(tilt)
+					// The ray meets the line of the next row at this place on that row.
+					meets := (fromX*up - fromY*right) / (right*sind(tilt) + up*cosd(tilt))
+					away := (fromX*sind(tilt) + fromY*cosd(tilt)) / (right*sind(tilt) + up*cosd(tilt))
+					if !(away > 0 && meets >= 0 && meets <= 1) {
+						free++
+					}
+				}
 			}
-			if got := rows.hiddenSky(rotation); math.Abs(got-mean) > 1e-6 {
-				t.Errorf("%+v at %g degrees: %g, the mean is %g", rows, rotation, got, mean)
+			if got, want := rows.skyView(tilt), float64(free)/(points*angles); math.Abs(got-want) > 0.002 {
+				t.Errorf("%+v at %g degrees sees %.4f of the sky, by rays %.4f", rows, tilt, got, want)
 			}
+		}
+	}
+}
+
+// Without pvlib: the light on the ground by rays from many points between two rows.
+// Everything is seen from the ground, so a slope only moves the angles.
+func TestGroundByRays(t *testing.T) {
+	for _, c := range []struct {
+		rows     Rows
+		rotation float64
+		sun      float64 // degrees from straight up, to the right
+	}{
+		{Rows{Cover: 0.4}, 30, 40}, {Rows{Cover: 0.4}, 30, -55}, {Rows{Cover: 0.5, Slope: 15}, 35, 50},
+		{Rows{Cover: 0.5, Slope: -15}, 35, 50}, {Rows{Cover: 0.3, Slope: 20}, 0, -30}, {Rows{Cover: 0.6, Slope: -10}, -40, 10},
+	} {
+		const height, points = 0.8, 400 // of the middle of the panels, in widths
+		distance := 1 / (c.rows.Cover * cosd(c.rows.Slope))
+		wx, wy := cosd(c.rotation-c.rows.Slope), -sind(c.rotation-c.rows.Slope) // along the width of a row
+		free := func(x, angle float64) bool {
+			right, up := sind(angle), cosd(angle)
+			for k := -60; k <= 60; k++ {
+				dx, dy := float64(k)*distance-x, height
+				if math.Abs((right*dy-up*dx)/(up*wx-right*wy)) <= 0.5 {
+					return false
+				}
+			}
+			return true
+		}
+		lit, open := 0, 0
+		for i := range points {
+			x := (float64(i) + 0.5) / points * distance
+			if free(x, c.sun-c.rows.Slope) {
+				lit++
+			}
+			for j := range points { // the numbers follow the cosine
+				if free(x, math.Asin(2*(float64(j)+0.5)/points-1)/radian) {
+					open++
+				}
+			}
+		}
+		stand := Stand{AxisAzimuth: 180, Rotation: c.rotation}
+		sun := SunPosition{ApparentZenith: math.Abs(c.sun), Azimuth: 180 + math.Copysign(90, c.sun)}
+		if got, want := c.rows.groundLight(sun, stand, Sunlight{Global: 1}, false), float64(lit)/points; math.Abs(got-want) > 0.005 {
+			t.Errorf("%+v: the sun reaches %.4f of the ground, by rays %.4f", c, got, want)
+		}
+		if got, want := c.rows.groundLight(sun, stand, Sunlight{Global: 1, Diffuse: 1}, false), float64(open)/(points*points); math.Abs(got-want) > 0.005 {
+			t.Errorf("%+v: the ground sees %.4f of the sky, by rays %.4f", c, got, want)
 		}
 	}
 }
@@ -218,7 +285,8 @@ func TestHorizon(t *testing.T) {
 			}
 		} else if weather[i].Light.Direct > 0 && before.Irradiance.Direct > 0 {
 			low++
-			if after.Irradiance.Direct != 0 || after.Shaded != 1 || after.Irradiance.Sky > before.Irradiance.Sky || after.Irradiance.Ground != before.Irradiance.Ground {
+			if after.Irradiance.Direct != 0 || after.Shaded != 1 || after.Irradiance.Sky > before.Irradiance.Sky ||
+				!(after.Irradiance.Ground > 0 && after.Irradiance.Ground < before.Irradiance.Ground) {
 				t.Errorf("light from behind the horizon: %+v, before %+v", after, before)
 			}
 		}
