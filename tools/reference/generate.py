@@ -4,14 +4,17 @@
     python3 -m venv .venv && .venv/bin/pip install -r tools/reference/requirements.txt
     .venv/bin/python tools/reference/generate.py
 
-It writes testdata/*.csv. The inputs are always the same (fixed random seed).
+It writes testdata/*.csv. The inputs are always the same (fixed random seed). The names of some of the later tables
+make only those, for example: generate.py tracker rows
 """
 import pathlib
+import sys
 
 import numpy as np
 import pandas as pd
 import pvlib
-from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, solarposition, temperature
+from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, shading, solarposition, temperature, tracking
+from pvlib.bifacial import utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
 from pvlib.modelchain import ModelChain
@@ -241,8 +244,99 @@ def chain():
     write("chain", **dict(zip("case unix ghi dni dhi air wind cell dc ac".split(), zip(*rows))))
 
 
+def tracker():
+    n = 1500
+    c = dict(zenith=mixed(0, 100, n, 0, 89.99, 90, 90.01), sun_azimuth=mixed(0, 360, n, 0, 90, 180, 270, 360),
+             axis_tilt=mixed(-30, 30, n, *([0] * 400)), axis_azimuth=mixed(0, 360, n, *([180] * 300), *([0] * 100)),
+             max=mixed(30, 90, n, *([90] * 300)), back=random.integers(0, 2, n), cover=random.uniform(0.1, 0.9, n),
+             slope=mixed(-20, 20, n, *([0] * 400)))
+    rows = []
+    for i in range(n):
+        v = {k: c[k][i] for k in c}
+        one = tracking.singleaxis(v["zenith"], v["sun_azimuth"], v["axis_tilt"], v["axis_azimuth"], v["max"], bool(v["back"]),
+                                  v["cover"], v["slope"])
+        rows.append([one[k].item() for k in ("tracker_theta", "surface_tilt", "surface_azimuth", "aoi")])
+    write("tracker", **c, **dict(zip(("rotation", "tilt", "azimuth", "aoi"), np.array(rows).T)))
+
+
+def rows():
+    """Shade between rows. The rotation is any angle, not only one that a tracker would choose."""
+    n = 1500
+    c = dict(zenith=mixed(0, 90, n, 0, 89.99), sun_azimuth=mixed(0, 360, n, 0, 180, 360), axis_tilt=mixed(-30, 30, n, *([0] * 400)),
+             axis_azimuth=random.uniform(0, 360, n), rotation=mixed(-90, 90, n, 0, 90, -90), cover=random.uniform(0.05, 1, n),
+             slope=mixed(-20, 20, n, *([0] * 400)), up=random.integers(1, 7, n), beside=random.integers(1, 5, n))
+    c["shaded"] = shading.shaded_fraction1d(c["zenith"], c["sun_azimuth"], c["axis_azimuth"], c["rotation"], collector_width=c["cover"],
+                                            pitch=1.0, axis_tilt=c["axis_tilt"], cross_axis_slope=c["slope"])
+    tilt = np.abs(c["rotation"])
+    phi = shading.projected_solar_zenith_angle(c["zenith"], c["sun_azimuth"], c["axis_tilt"], c["axis_azimuth"])
+    # For flat ground. The height has no effect with enough rows.
+    each = [(t, r, p, g) for t, r, p, g in zip(tilt, c["rotation"], phi, c["cover"])]
+    c["row_sky"] = [utils.vf_row_sky_2d_integ(t, g) for t, _, _, g in each]
+    c["row_ground"] = [utils.vf_row_ground_2d_integ(t, g) for t, _, _, g in each]
+    c["ground_sky"] = [utils.vf_ground_sky_2d_integ(t, g, 0.5, 1.0, max_rows=2000) for t, _, _, g in each]
+    c["ground_sun"] = [utils._unshaded_ground_fraction(r, p, g, max_rows=50) for _, r, p, g in each]
+    # With direct light alone, the loss is the share of it that is lost.
+    c["loss"] = shading.direct_martinez(1000, 1000, c["shaded"], np.ceil(c["shaded"] * c["up"]) * c["beside"], c["up"] * c["beside"])
+    write("rows", **c)
+
+
+def ground():
+    n = 300
+    c = dict(tilt=mixed(0, 40, n, 0), azimuth=mixed(0, 360, n, 0, 180), axis=mixed(0, 360, n, 0, 180))
+    c["axis_tilt"] = tracking.calc_axis_tilt(c["azimuth"], c["tilt"], c["axis"])
+    c["slope"] = [tracking.calc_cross_axis_tilt(*v) for v in zip(c["azimuth"], c["tilt"], c["axis"], c["axis_tilt"])]
+    write("ground", **c)
+
+
+def field():
+    """A tracker through ModelChain, and rows of fixed panels put together from pvlib's parts."""
+    location = Location(38.7, -4.1, altitude=600)
+    times = pd.DatetimeIndex([pd.Timestamp(2027, month, 15, tz="UTC") + pd.Timedelta(minutes=30 * half + 15)
+                              for month in range(1, 13) for half in range(48)])
+    air = random.uniform(-5, 40, len(times))
+    sun = location.get_solarposition(times, temperature=air)  # as ModelChain does it
+    ghi = (location.get_clearsky(times, model="haurwitz")["ghi"] * random.uniform(0.1, 1.0, len(times))).clip(lower=0)
+    parts = irradiance.erbs(ghi, sun["zenith"], times)
+    weather = pd.DataFrame({"ghi": ghi, "dni": parts["dni"], "dhi": parts["dhi"], "temp_air": air,
+                            "wind_speed": random.uniform(0, 12, len(times))}, index=times)
+    rack = temperature.TEMPERATURE_MODEL_PARAMETERS["sapm"]["open_rack_glass_glass"]
+    module = {"pdc0": 100000, "gamma_pdc": -0.0035}
+    mount = pvsystem.SingleAxisTrackerMount(axis_azimuth=180, max_angle=55, backtrack=True, gcr=0.4)
+    chain = ModelChain.with_pvwatts(
+        pvsystem.PVSystem(arrays=[pvsystem.Array(mount, albedo=0.25, module_parameters=module, temperature_model_parameters=rack)],
+                          inverter_parameters={"pdc0": 90000}), location, transposition_model="perez").run_model(weather).results
+
+    tilt, azimuth, cover, up, beside = 30, 180, 0.6, 2, 3
+    extra = irradiance.get_extra_radiation(times)
+    aoi = irradiance.aoi(tilt, azimuth, sun["apparent_zenith"], sun["azimuth"])
+    sky = irradiance.perez(tilt, azimuth, weather["dhi"], weather["dni"], extra, sun["apparent_zenith"], sun["azimuth"],
+                           atmosphere.get_relative_airmass(sun["apparent_zenith"]), return_components=True)
+    shaded = shading.shaded_fraction1d(sun["apparent_zenith"], sun["azimuth"], azimuth - 90, tilt, collector_width=cover, pitch=1.0)
+    shaded = shaded.where(shaded > 1e-9, 0)
+    direct = irradiance.beam_component(tilt, azimuth, sun["apparent_zenith"], sun["azimuth"], weather["dni"]) * (1 - shaded)
+    phi = shading.projected_solar_zenith_angle(sun["apparent_zenith"], sun["azimuth"], 0, azimuth - 90)
+    left = utils.vf_row_sky_2d_integ(tilt, cover) / ((1 + np.cos(np.radians(tilt))) / 2)
+    lit = utils._unshaded_ground_fraction(tilt, phi.to_numpy(), cover, max_rows=50, max_zenith=90)
+    bright = 0.25 * (lit * (ghi - weather["dhi"]) + utils.vf_ground_sky_2d_integ(tilt, cover, 0.5, 1.0, max_rows=2000) * weather["dhi"])
+    # The closed form, because vf_row_ground_2d_integ is not exact.
+    view = (1 + 1 / cover - np.sqrt(1 / cover**2 + 2 / cover * np.cos(np.radians(tilt)) + 1)) / 2
+    diffuse = (sky["poa_circumsolar"] * (1 - shaded) + (sky["poa_isotropic"] + sky["poa_horizon"]) * left).clip(lower=0).fillna(0) \
+        + bright * view
+    blocks = 1 - np.ceil(shaded * up) * beside / (1 + up * beside)
+    inside = direct * blocks * iam.physical(aoi) + diffuse
+    cell = temperature.sapm_cell(direct + diffuse, weather["temp_air"], weather["wind_speed"], **rack)
+    dc = pvsystem.pvwatts_dc(inside, cell, 100000, -0.0035) * (1 - pvsystem.pvwatts_losses() / 100)
+    write("field", unix=times.as_unit("s").asi8, **weather, tracker_tilt=mount.get_orientation(sun["apparent_zenith"], sun["azimuth"])["surface_tilt"].fillna(0),
+          tracker_dc=chain.dc.fillna(0), tracker_ac=chain.ac, shaded=shaded, rows_dc=dc, rows_ac=inverter.pvwatts(dc.to_numpy(), 90000))
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
-    for make in (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
-        make()
+    chosen = sys.argv[1:]
+    for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
+        make()  # these share one series of random numbers, so they only run together
+    for number, make in enumerate((tracker, rows, ground, field)):
+        if not chosen or make.__name__ in chosen:
+            random = np.random.default_rng([20261228, number])
+            make()

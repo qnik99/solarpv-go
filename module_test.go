@@ -154,7 +154,8 @@ func TestReadCECModulesRefusesWrongList(t *testing.T) {
 
 func roof(t testing.TB) System {
 	return System{Place: Place{52.23, 21.01, 110}, Albedo: 0.2, Sky: Perez, Inverter: PVWattsInverter(9000),
-		Arrays: []Array{{Panel{30, 200}, Strings{Module: listedModules(t)[0].Module, Series: 18, Parallel: 2}, PlainGlass(), CloseRoofGlassGlass()}}}
+		Arrays: []Array{{Mount: Panel{30, 200}, Source: Strings{Module: listedModules(t)[0].Module, Series: 18, Parallel: 2},
+			Cover: PlainGlass(), Heating: CloseRoofGlassGlass()}}}
 }
 
 func TestStringsMatchModelChain(t *testing.T) {

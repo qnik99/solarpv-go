@@ -14,7 +14,7 @@ func ExampleSystem_Run() {
 		Albedo: 0.2,
 		Sky:    solarpv.Perez,
 		Arrays: []solarpv.Array{{
-			Panel:   solarpv.Panel{Tilt: 35, Azimuth: 180},
+			Mount:   solarpv.Panel{Tilt: 35, Azimuth: 180},
 			Source:  solarpv.Rated{Power: 10_000, Temperature: -0.0035},
 			Cover:   solarpv.PlainGlass(),
 			Heating: solarpv.OpenRackGlassPolymer(),

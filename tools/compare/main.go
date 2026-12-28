@@ -66,7 +66,7 @@ func main() {
 func system(source solarpv.Source) solarpv.System {
 	return solarpv.System{
 		Place: solarpv.Place{Latitude: 52.23, Longitude: 21.01, Altitude: 110}, Albedo: 0.2, Sky: solarpv.Perez,
-		Arrays:   []solarpv.Array{{Panel: solarpv.Panel{Tilt: 30, Azimuth: 200}, Source: source, Cover: solarpv.PlainGlass(), Heating: solarpv.CloseRoofGlassGlass()}},
+		Arrays:   []solarpv.Array{{Mount: solarpv.Panel{Tilt: 30, Azimuth: 200}, Source: source, Cover: solarpv.PlainGlass(), Heating: solarpv.CloseRoofGlassGlass()}},
 		Inverter: solarpv.PVWattsInverter(9000),
 	}
 }
