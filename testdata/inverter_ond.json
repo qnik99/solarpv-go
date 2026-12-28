@@ -1,30 +1,24 @@
 {
  "PVObject_": {
   "PVObject_": "pvGInverter",
-  "Comment": "ChintPower\tCPS SCH275KTL-DO/US-800\tManufacturer 2020",
-  "Version": 6.81,
-  "ParObj1": 2020,
-  "Flags": "$00381562",
+  "Comment": "Invented for the tests of solarpv-go\tno real product",
+  "Version": 7.2,
+  "Flags": "$00000002",
   "PVObject_Commercial": {
    "PVObject_Commercial": "pvCommercial",
-   "Comment": "www.chintpower.com  (China)",
-   "Flags": "$0041",
-   "Manufacturer": "ChintPower",
-   "Model": "CPS SCH275KTL-DO/US-800",
-   "DataSource": "Manufacturer 2020",
-   "YearBeg": 2020,
-   "Width": 0.68,
-   "Height": 0.337,
-   "Depth": 1.1,
-   "Weight": 95.0,
-   "NPieces": 0,
-   "PriceDate": "02/06/20 00:02",
-   "Currency": "EUR",
+   "Manufacturer": "Example Inverters",
+   "Model": "EX-100K/400",
+   "DataSource": "Invented 2026",
+   "YearBeg": 2026,
+   "Width": 0.9,
+   "Height": 0.65,
+   "Depth": 0.35,
+   "Weight": 80.0,
    "Remarks, Count": {
     "Remarks, Count": 2,
     "Str_1": [
-     "Protection: -30 - +60",
-     " IP 66:  outdoor installable"
+     "Protection: -25 - +60",
+     " IP 65:  outdoor installable"
     ],
     "Str_2": null
    },
@@ -34,78 +28,67 @@
   "Transfo": "Without",
   "Converter": {
    "Converter": "TConverter",
-   "PNomConv": 250.0,
-   "PMaxOUT": 250.0,
-   "VOutConv": 800.0,
-   "VMppMin": 500,
-   "VMPPMax": 1500,
-   "VAbsMax": 1500,
-   "PSeuil": 500.0,
-   "EfficMax": 99.01,
-   "EfficEuro": 98.49,
-   "FResNorm": 0.0,
+   "PNomConv": 100.0,
+   "PMaxOUT": 110.0,
+   "VOutConv": 400.0,
+   "VMppMin": 200,
+   "VMPPMax": 1000,
+   "VAbsMax": 1100,
+   "PSeuil": 200.0,
+   "EfficMax": 98.61,
+   "EfficEuro": 98.31,
    "ModeOper": "MPPT",
    "CompPMax": "Lim",
    "CompVMax": "Lim",
    "MonoTri": "Tri",
-   "ModeAffEnum": "Efficf_POut",
-   "UnitAffEnum": "kW",
-   "PNomDC": 253.0,
-   "PMaxDC": 375.0,
-   "IDCMax": 0.0,
-   "IMaxDC": 360.0,
-   "INomAC": 181.0,
-   "IMaxAC": 199.0,
+   "IMaxDC": 300.0,
    "TPNom": 45.0,
-   "TPMax": 40.0,
+   "TPMax": 35.0,
    "TPLim1": 50.0,
    "TPLimAbs": 60.0,
-   "PLim1": 225.0,
-   "PLimAbs": 90.0,
-   "PInEffMax": 150000.0,
-   "PThreshEff": 3332.4,
-   "HasdefaultPThresh": "False",
+   "PLim1": 85.0,
+   "PLimAbs": 50.0,
+   "PInEffMax": 50000.0,
    "ProfilPIO": {
     "ProfilPIO": "TCubicProfile",
     "NPtsMax": 11,
-    "NPtsEff": 9,
-    "LastCompile": "$8085",
+    "NPtsEff": 7,
     "Mode": 1,
     "Point_1": [
-     1250,
+     600,
      0
     ],
     "Point_2": [
-     7500,
-     6923
+     5400,
+     5000
     ],
     "Point_3": [
-     12500,
-     11875
+     10500,
+     10000
     ],
     "Point_4": [
-     25000,
-     24250
+     20700,
+     20000
     ],
     "Point_5": [
-     50000,
-     49100
+     51300,
+     50000
     ],
     "Point_6": [
-     75000,
-     73875
+     102700,
+     100000
     ],
     "Point_7": [
-     150000,
-     148515
+     113200,
+     110000
     ],
     "Point_8": [
-     250000,
-     246500
+     0,
+     0
     ],
     "Point_9": [
-     275000,
-     270325
+     0,
+     0
     ],
     "Point_10": [
      0,
@@ -118,64 +101,63 @@
    },
    "End of TCubicProfile": null,
    "VNomEff": [
-    880.0,
-    1174.0,
-    1300.0,
+    580.0,
+    720.0,
+    850.0,
     ""
    ],
    "EfficMaxV": [
-    98.26,
-    99.04,
-    98.86,
+    98.333,
+    98.614,
+    98.406,
     ""
    ],
    "EfficEuroV": [
-    97.986,
-    98.86,
-    98.661,
+    98.0,
+    98.305,
+    98.06,
     ""
    ],
    "ProfilPIOV1": {
     "ProfilPIOV1": "TCubicProfile",
     "NPtsMax": 11,
     "NPtsEff": 9,
-    "LastCompile": "$8089",
     "Mode": 1,
     "Point_1": [
-     300.0,
+     150.0,
      0.0
     ],
     "Point_2": [
-     13012.7,
-     12500.0
+     5299.6,
+     5000.0
     ],
     "Point_3": [
-     25720.2,
-     25000.0
+     10343.5,
+     10000.0
     ],
     "Point_4": [
-     51093.4,
-     50000.0
+     20444.0,
+     20000.0
     ],
     "Point_5": [
-     76437.0,
-     75000.0
+     30561.5,
+     30000.0
     ],
     "Point_6": [
-     127213.5,
-     125000.0
+     50847.5,
+     50000.0
     ],
     "Point_7": [
-     190995.2,
-     187500.0
+     76300.6,
+     75000.0
     ],
     "Point_8": [
-     255440.9,
-     250000.0
+     101860.0,
+     100000.0
     ],
     "Point_9": [
-     281301.1,
-     275000.0
+     112113.5,
+     110000.0
     ],
     "Point_10": [
      0.0,
@@ -190,43 +172,42 @@
     "ProfilPIOV2": "TCubicProfile",
     "NPtsMax": 11,
     "NPtsEff": 9,
-    "LastCompile": "$8089",
     "Mode": 1,
     "Point_1": [
-     300.0,
+     150.0,
      0.0
     ],
     "Point_2": [
-     12850.8,
-     12500.0
+     5271.6,
+     5000.0
     ],
     "Point_3": [
-     25401.3,
-     25000.0
+     10306.5,
+     10000.0
     ],
     "Point_4": [
-     50581.7,
-     50000.0
+     20386.0,
+     20000.0
     ],
     "Point_5": [
-     75795.9,
-     75000.0
+     30478.5,
+     30000.0
     ],
     "Point_6": [
-     126211.6,
-     125000.0
+     50702.5,
+     50000.0
     ],
     "Point_7": [
-     189623.8,
-     187500.0
+     76055.6,
+     75000.0
     ],
     "Point_8": [
-     253138.9,
-     250000.0
+     101490.0,
+     100000.0
     ],
     "Point_9": [
-     278763.3,
-     275000.0
+     111686.5,
+     110000.0
     ],
     "Point_10": [
      0.0,
@@ -241,43 +222,42 @@
     "ProfilPIOV3": "TCubicProfile",
     "NPtsMax": 11,
     "NPtsEff": 9,
-    "LastCompile": "$8089",
     "Mode": 1,
     "Point_1": [
-     300.0,
+     150.0,
      0.0
     ],
     "Point_2": [
-     12953.4,
-     12500.0
+     5306.0,
+     5000.0
     ],
     "Point_3": [
-     25512.8,
-     25000.0
+     10346.0,
+     10000.0
     ],
     "Point_4": [
-     50679.1,
-     50000.0
+     20438.0,
+     20000.0
     ],
     "Point_5": [
-     75895.6,
-     75000.0
+     30546.0,
+     30000.0
     ],
     "Point_6": [
-     126441.4,
-     125000.0
+     50810.0,
+     50000.0
     ],
     "Point_7": [
-     189835.0,
-     187500.0
+     76230.0,
+     75000.0
     ],
     "Point_8": [
-     253472.6,
-     250000.0
+     101750.0,
+     100000.0
     ],
     "Point_9": [
-     279017.9,
-     275000.0
+     111986.0,
+     110000.0
     ],
     "Point_10": [
      0.0,
@@ -290,15 +270,10 @@
    }
   },
   "End of TConverter": null,
-  "NbInputs": 36,
-  "NbMPPT": 12,
-  "TanPhiMin": -0.75,
-  "TanPhiMax": 0.75,
-  "NbMSInterne": 2,
-  "MasterSlave": "No_M_S",
-  "IsolSurvey": "Yes",
-  "DC_Switch": "Yes",
-  "MS_Thresh": 0.8,
-  "Night_Loss": 5.0
+  "NbInputs": 20,
+  "NbMPPT": 10,
+  "TanPhiMin": -0.5,
+  "TanPhiMax": 0.5,
+  "Night_Loss": 3.0
  }
 }
