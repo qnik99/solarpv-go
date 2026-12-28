@@ -37,36 +37,11 @@ func DayAt(t time.Time, place Place) Day {
 		day.Length = 24 * time.Hour
 		return day
 	}
-	day.Sunrise = noon.Add(crossing(-12*time.Hour, 0, before, top, func(d time.Duration) float64 { return above(noon.Add(d)) }))
-	day.Sunset = noon.Add(crossing(0, 12*time.Hour, top, after, func(d time.Duration) float64 { return above(noon.Add(d)) }))
+	later := func(hours float64) time.Time { return noon.Add(time.Duration(hours * float64(time.Hour))) }
+	at := func(hours float64) float64 { return above(later(hours)) }
+	const millisecond = 1.0 / 3.6e6
+	day.Sunrise = later(root(-12, 0, before, top, millisecond, at))
+	day.Sunset = later(root(0, 12, top, after, millisecond, at))
 	day.Length = day.Sunset.Sub(day.Sunrise)
 	return day
-}
-
-// crossing finds where a function between two times is 0. The values at both ends
-// have different signs. It draws a line between the ends and, when one end stays,
-// halves its value, so that both ends close in (the Illinois method).
-func crossing(from, to time.Duration, low, high float64, at func(time.Duration) float64) time.Duration {
-	middle, last := from, 0
-	for range 100 {
-		middle = from + time.Duration(low/(low-high)*float64(to-from))
-		value := at(middle)
-		if math.Abs(value) < 1e-7 || to-from < time.Millisecond {
-			break
-		}
-		if (value < 0) == (low < 0) {
-			from, low = middle, value
-			if last == 1 {
-				high /= 2
-			}
-			last = 1
-		} else {
-			to, high = middle, value
-			if last == 2 {
-				low /= 2
-			}
-			last = 2
-		}
-	}
-	return middle
 }
