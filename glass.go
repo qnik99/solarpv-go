@@ -1,6 +1,10 @@
 package solarpv
 
-import "math"
+import (
+	"errors"
+	"fmt"
+	"math"
+)
 
 // Cover is the front of a panel. It lets through less light at a flat angle.
 type Cover interface {
@@ -81,4 +85,67 @@ func (a MartinRuizCover) Transmits(angleOfIncidence float64) float64 {
 		return 0
 	}
 	return (1 - math.Exp(-cosd(angleOfIncidence)/float64(a))) / (1 - math.Exp(-1/float64(a)))
+}
+
+// SandiaCover is a cover by the model of the Sandia laboratories: six coefficients
+// for the powers of the angle in degrees.
+type SandiaCover [6]float64
+
+// Transmits implements [Cover]. The coefficients can give a little more than 1.
+func (b SandiaCover) Transmits(angleOfIncidence float64) float64 {
+	return math.Max(0, polynomial(angleOfIncidence, b[:]))
+}
+
+// SchlickCover is a simple cover without a coefficient.
+type SchlickCover struct{}
+
+// Transmits implements [Cover].
+func (SchlickCover) Transmits(angleOfIncidence float64) float64 {
+	if math.Abs(angleOfIncidence) >= 90 {
+		return 0
+	}
+	return 1 - math.Pow(1-cosd(angleOfIncidence), 5)
+}
+
+// MeasuredCover is a cover from measurements, with straight lines between them. The
+// angles must rise and start at 0.
+type MeasuredCover []CoverPoint
+
+// CoverPoint is one measurement of a [MeasuredCover].
+type CoverPoint struct {
+	Angle     float64 // degrees
+	Transmits float64 // share of the light, compared with an angle of 0
+}
+
+// Transmits implements [Cover]. After the last measurement, the line goes on to 0 at
+// 90 degrees.
+func (m MeasuredCover) Transmits(angleOfIncidence float64) float64 {
+	angle := math.Abs(angleOfIncidence)
+	if len(m) == 0 || !(angle < 90) {
+		return 0
+	}
+	before, after := m[0], CoverPoint{Angle: 90}
+	for _, point := range m {
+		if point.Angle > angle {
+			after = point
+			break
+		}
+		before = point
+	}
+	return math.Max(0, before.Transmits+(after.Transmits-before.Transmits)*(angle-before.Angle)/(after.Angle-before.Angle))
+}
+
+// Validate reports every value that is impossible.
+func (m MeasuredCover) Validate() error {
+	if len(m) == 0 || m[0].Angle != 0 {
+		return errors.New("a measured cover starts at an angle of 0")
+	}
+	var errs []error
+	for i, point := range m {
+		errs = append(errs, within("angle of the cover", point.Angle, 0, 90), within("share that the cover transmits", point.Transmits, 0, 1.1))
+		if i > 0 && !(point.Angle > m[i-1].Angle) {
+			errs = append(errs, fmt.Errorf("angle %g of the cover does not come after %g", point.Angle, m[i-1].Angle))
+		}
+	}
+	return errors.Join(errs...)
 }

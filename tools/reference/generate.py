@@ -14,7 +14,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pvlib
-from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, shading, solarposition, temperature, tracking
+from pvlib import atmosphere, iam, inverter, irradiance, pvsystem, shading, solarposition, spectrum, temperature, tracking
 from pvlib.bifacial import infinite_sheds, utils
 from pvlib.ivtools import sdm
 from pvlib.location import Location
@@ -371,13 +371,89 @@ def back():
                              zip(*rows))))
 
 
+def sample(name, file, n):
+    """The head of a list of SAM and the same random lines every time, also as a file for the Go tests."""
+    lines = (MODULES.parent / file).read_text(encoding="utf-8", errors="ignore").splitlines()
+    chosen = sorted(random.choice(np.arange(3, len(lines)), n, replace=False))
+    (OUT / f"{name}.csv").write_text("\n".join(lines[:3] + [lines[i] for i in chosen]) + "\n")
+    return pvsystem.retrieve_sam(path=str(OUT / f"{name}.csv"))
+
+
+def sandia():
+    """Inverters and modules by the models of Sandia."""
+    inverters = sample("inverters", "sam-library-cec-inverters-2019-03-05.csv", 100)
+    rows = []
+    for i in range(600):
+        number = i % 100
+        m = inverters.iloc[:, number]
+        power = random.choice([0.0, random.uniform(0, 0.03), random.uniform(0, 1.3)], p=[0.1, 0.2, 0.7]) * m["Pdco"]
+        first, second = random.uniform(0.7, 1.3, 2) * m["Vdco"]
+        part = random.uniform(0, 1) * power
+        two = inverter.sandia_multi((first, second), (part, power - part), m) if power > 0 else -abs(m["Pnt"])
+        rows.append((number, first, second, part, power, inverter.sandia(first, power, m), two))
+    write("sandia_inverter", **dict(zip("inverter first second part power one two".split(), zip(*rows))))
+
+    modules = sample("sandia_modules", "sam-library-sandia-modules-2015-6-30.csv", 80)
+    rows = []
+    for i in range(480):
+        number = i % 80
+        m = modules.iloc[:, number].copy()
+        m["Mbvoc"], m["Mbvmp"] = random.uniform(-0.2, 0.2, 2)  # they are 0 in most of the list
+        light, cell = random.choice([0.0, random.uniform(0, 1300)], p=[0.05, 0.95]), random.uniform(-30, 90)
+        mass, aoi = random.uniform(0.6, 30), random.uniform(0, 90)
+        p = pvsystem.sapm(light, cell, m)
+        rows.append((number, m["Mbvoc"], m["Mbvmp"], light, cell, p["i_sc"], p["v_oc"], p["i_mp"], p["v_mp"], p["p_mp"], mass, spectrum.spectral_factor_sapm(mass, m),
+                     aoi, iam.sapm(aoi, m), temperature.sapm_cell(light, 20, 3, m["A"], m["B"], m["DTC"])))
+    write("sandia_module", **dict(zip("module open_dim dim light cell isc voc imp vmp pmp mass spectrum aoi cover warmth".split(), zip(*rows))))
+
+    # A whole system: a roof to the south-east and one to the south-west at one inverter.
+    location = Location(35.05, -106.54, altitude=1660)
+    times = pd.DatetimeIndex([pd.Timestamp(2027, month, 15, hour, 30, tz="UTC") for month in range(1, 13) for hour in range(24)])
+    ghi = (location.get_clearsky(times, model="haurwitz")["ghi"] * random.uniform(0.1, 1.0, len(times))).clip(lower=0)
+    air = random.uniform(-10, 38, len(times))
+    parts = irradiance.erbs(ghi, location.get_solarposition(times, temperature=air)["zenith"], times)
+    weather = pd.DataFrame({"ghi": ghi, "dni": parts["dni"], "dhi": parts["dhi"], "temp_air": air,
+                            "wind_speed": random.uniform(0, 12, len(times))}, index=times)
+    module = modules.iloc[:, 5]
+    size = float(module["Impo"] * module["Vmpo"])
+    # The inverter of the sample whose voltage and power suit two strings best.
+    fit = np.abs(np.log(inverters.loc["Pdco"].astype(float) / (24 * size)))
+    chosen = int(np.argmin(fit.to_numpy()))
+    big = inverters.iloc[:, chosen]
+    series = max(1, round(float(big["Vdco"]) / float(module["Vmpo"])))
+    arrays = [pvsystem.Array(pvsystem.FixedMount(20, azimuth), albedo=0.2, module_parameters=module, modules_per_string=series, strings=strings,
+                             temperature_model_parameters={"a": module["A"], "b": module["B"], "deltaT": module["DTC"]})
+              for azimuth, strings in ((135, 2), (225, 1))]
+    run = ModelChain.with_sapm(pvsystem.PVSystem(arrays=arrays, inverter_parameters=big), location).run_model(weather).results
+    print(f"sandia system: inverter {chosen}, {series} in series, {float(big['Paco']):.0f} W")
+    write("sandia_system", unix=times.as_unit("s").asi8, **weather, inverter=np.full(len(times), chosen), series=np.full(len(times), series),
+          first_power=run.dc[0]["p_mp"], first_voltage=run.dc[0]["v_mp"], second_power=run.dc[1]["p_mp"], ac=run.ac)
+
+
+def covers():
+    angles = np.linspace(0, 90, 181)
+    write("covers", aoi=angles, schlick=iam.schlick(angles), measured=iam.interp(angles, [0, 30, 60, 75, 90], [1.0, 0.99, 0.93, 0.72, 0.0]))
+    tilts = np.concatenate([np.arange(0, 181, 5.0), random.uniform(0, 180, 40)])
+    glass, simple = iam.marion_diffuse("physical", tilts), iam.marion_diffuse("ashrae", tilts, b=0.05)
+    write("diffuse", tilt=tilts, glass_sky=glass["sky"], glass_ground=glass["ground"], ashrae_sky=simple["sky"], ashrae_ground=simple["ground"])
+
+
+def colours():
+    n = 400
+    c = dict(mass=random.uniform(0.3, 15, n), water=random.uniform(0.02, 8, n), air=random.uniform(-30, 45, n), humidity=random.uniform(1, 100, n))
+    for kind in ("cdte", "monosi", "polysi", "cigs", "asi"):
+        c[kind] = spectrum.spectral_factor_firstsolar(c["water"], c["mass"], kind)
+    c["from_humidity"] = atmosphere.gueymard94_pw(c["air"], c["humidity"])
+    write("spectrum", **c)
+
+
 if __name__ == "__main__":
     assert pvlib.__version__ == "0.16.2", pvlib.__version__
     OUT.mkdir(exist_ok=True)
     chosen = sys.argv[1:]
     for make in () if chosen else (sun, panel, split, cover, heating, power, chain, curve, fit, strings):
         make()  # these share one series of random numbers, so they only run together
-    for number, make in enumerate((tracker, rows, ground, field, back)):
+    for number, make in enumerate((tracker, rows, ground, field, back, sandia, covers, colours)):
         if not chosen or make.__name__ in chosen:
             random = np.random.default_rng([20261228, number])
             make()

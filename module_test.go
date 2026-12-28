@@ -164,7 +164,7 @@ func TestStringsMatchModelChain(t *testing.T) {
 	rows := reference(t, "strings")
 	weather := make([]Weather, len(rows))
 	for i, r := range rows {
-		weather[i] = Weather{r.time(), Sunlight{r["ghi"], r["dni"], r["dhi"]}, r["temp_air"], r["wind_speed"]}
+		weather[i] = Weather{Time: r.time(), Light: Sunlight{r["ghi"], r["dni"], r["dhi"]}, Air: r["temp_air"], Wind: r["wind_speed"]}
 	}
 	outputs, err := system.Run(weather)
 	if err != nil {

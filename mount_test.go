@@ -88,7 +88,7 @@ func TestFieldsMatchPvlib(t *testing.T) {
 	reference := reference(t, "field")
 	weather := make([]Weather, len(reference))
 	for i, r := range reference {
-		weather[i] = Weather{r.time(), Sunlight{r["ghi"], r["dni"], r["dhi"]}, r["temp_air"], r["wind_speed"]}
+		weather[i] = Weather{Time: r.time(), Light: Sunlight{r["ghi"], r["dni"], r["dhi"]}, Air: r["temp_air"], Wind: r["wind_speed"]}
 	}
 	tracker, rows := fields()
 	turning, err := tracker.Run(weather)
