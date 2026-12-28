@@ -143,9 +143,18 @@ outputs, err := system.Run(file.InYear(2027).Weather)
 | Light from the ground | The same all year, or by moment, for example with snow; lakes | `albedo.inland_water_dvoracek` |
 | Inverter with a curve for each voltage | Sandia, with one or more trackers | `inverter.sandia`, `inverter.sandia_multi` |
 
-**Not included:** the lighter shade of the first and last row, ageing over time, the
-extra losses of thin film in PVsyst, the world map of turbidity and weather
-downloads.
+**Not included.** pvlib has these, and this package does not:
+
+- PVsyst files of modules and inverters (PAN and OND), and the extra losses of thin film
+- modules from laboratory measurements (IEC 61853) and from measured curves
+- finding clear moments in measured light
+- the smoother power of a large plant when clouds pass
+- light on each part of a double-sided panel, and ground that is not equally bright (ANTS-2D)
+- the world map of turbidity, weather downloads and the formats of single networks
+- the full spectrum of the light (SPECTRL2) and four more factors for the colours
+- simpler formulas for steps that have a better model here
+
+Neither of the two has the lighter shade of the first and last row, or ageing over time.
 
 ## Many goroutines
 
