@@ -169,7 +169,7 @@ func chainSystems() []System {
 		return System{Place: place, Albedo: 0.2, Sky: sky, Arrays: arrays, Losses: PVWattsLosses(), Inverter: PVWattsInverter(limit)}
 	}
 	array := func(tilt, azimuth, watts float64, heating Heating) Array {
-		return Array{Panel{tilt, azimuth}, Rated{Power: watts, Temperature: -0.0035}, PlainGlass(), heating}
+		return Array{Mount: Panel{tilt, azimuth}, Source: Rated{Power: watts, Temperature: -0.0035}, Cover: PlainGlass(), Heating: heating}
 	}
 	return []System{
 		system(Place{52.23, 21.01, 110}, Perez, 8000, array(35, 180, 9000, OpenRackGlassPolymer())),

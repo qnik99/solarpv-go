@@ -18,7 +18,7 @@ system := solarpv.System{
 	Albedo: 0.2,
 	Sky:    solarpv.Perez,
 	Arrays: []solarpv.Array{{
-		Panel:   solarpv.Panel{Tilt: 35, Azimuth: 180},
+		Mount:   solarpv.Panel{Tilt: 35, Azimuth: 180},
 		Source:  solarpv.Rated{Power: 10_000, Temperature: -0.0035},
 		Cover:   solarpv.PlainGlass(),
 		Heating: solarpv.OpenRackGlassPolymer(),
@@ -55,6 +55,21 @@ its rounded values. `FitDatasheet` then returns an error and never a poor fit.
 has fitted values for more than 20,000 modules. `PVsystModule` takes the values of a
 PAN file.
 
+**Trackers and shade.** Any array can have rows that shade each other, and a horizon:
+
+```go
+array := solarpv.Array{
+	Mount: solarpv.Tracker{AxisAzimuth: 180, MaxAngle: 55, Backtrack: true}, // or a fixed Panel
+	Rows:  solarpv.Rows{Cover: 0.4, BlocksUp: 2, BlocksBeside: 3},
+	Horizon: solarpv.Horizon{{Azimuth: 90, Elevation: 5}, {Azimuth: 180, Elevation: 2}, {Azimuth: 270, Elevation: 12}},
+	// and Source, Cover and Heating as above
+}
+```
+
+`Rows.Cover` is the width of the panels of a row divided by the distance from row to
+row. The two numbers of blocks say how many groups of cells with a bypass diode the
+shade meets. For sloping ground, `Ground.Along` gives the angles.
+
 **The time matters.** The sun is calculated for the exact moment. Hourly weather is
 usually the mean of an hour, so use the middle of that hour as its time.
 
@@ -67,14 +82,17 @@ usually the mean of an hour, so use the middle of that hour as its time.
 | Direct and diffuse from global light | Erbs | `irradiance.erbs` |
 | Air mass | Kasten and Young | `atmosphere.get_relative_airmass` |
 | Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez | `irradiance.get_sky_diffuse` |
+| Trackers with one axis | With and without turning back, on flat or sloping ground | `tracking.singleaxis` |
+| Shade of the next row on direct light | Anderson and Jensen, with blocks by Martínez-Moreno | `shading.shaded_fraction1d`, `shading.direct_martinez` |
+| Shade of the next row on the light of the sky | Passias and Källbäck | `shading.masking_angle_passias` |
 | Reflection at the cover | Physical (with or without coating), ASHRAE, Martin and Ruiz | `iam` |
 | Cell temperature | Sandia, Faiman, PVsyst, Ross | `temperature` |
 | Voltage and current of a module | Single diode: De Soto, CEC, PVsyst | `pvsystem.calcparams_*`, `pvsystem.singlediode` |
 | Module from a data sheet | De Soto | `ivtools.sdm.fit_desoto` |
 | DC power, losses, inverter | PVWatts version 5, low light by Marion | `pvsystem`, `inverter` |
 
-**Not included:** shading by objects or other rows, trackers, panels with two active
-sides, snow, dirt or ageing over time, the Sandia module model, the extra losses of
+**Not included:** panels with two active sides, shade that covers only a part of an
+array (a chimney or a near tree), trackers with two axes, snow, dirt or ageing over time, the Sandia module model, the extra losses of
 thin film in PVsyst, spectral effects, clear-sky models and weather downloads.
 
 ## Many goroutines
@@ -84,7 +102,7 @@ thin film in PVsyst, spectral effects, clear-sky models and weather downloads.
 - Many goroutines can run one `System`, as long as none of them changes it.
 - `RunParallel` spreads one calculation over several goroutines, gives exactly the
   same results as `Run`, and stops when its context ends.
-- A `Source`, `Cover` or `Heating` of your own must be safe to share too.
+- A `Mount`, `Source`, `Cover` or `Heating` of your own must be safe to share too.
 
 ## Speed
 
@@ -120,12 +138,16 @@ used 16 workers. Starting pvlib's processes and reading the weather are not coun
   quantities is below 0.000000001 in its own unit.
 - **Modules:** 340 curves of 300 real modules and one PVsyst module, from -40 to 90 °C,
   agree with pvlib's exact method. The largest difference anywhere is 0.000005 V, in
-  the voltage of a string at its maximum power, where the curve is flat. For the same 300 data sheets, both find the same
-  239 modules. This package finds one more.
+  the voltage of a string at its maximum power, where the curve is flat. For the same
+  300 data sheets, both find the same 239 modules. This package finds one more.
 - **Data sheets:** a fitted module gives its data sheet back. That was also checked once
   for all 17,426 modules that could be fitted in the list of 21,535.
-- **Whole systems:** four systems on four latitudes, and one with strings, agree with pvlib's `ModelChain`
-  for one day of each month.
+- **Whole systems:** four systems on four latitudes, and one with strings, agree with
+  pvlib's `ModelChain` for one day of each month.
+- **Trackers and rows:** 1,500 positions of a tracker and 1,500 of rows agree with pvlib,
+  and so do whole systems with a tracker and with shaded rows.
+- **Without pvlib:** the shade agrees with rays from 2,000 points of each row. A tracker
+  that turns back leaves no shade.
 - **Against the report:** the sun position gives the worked example in the report of
   its algorithm (NREL/TP-560-34302).
 
@@ -142,6 +164,11 @@ fit a real plant. No measurements were compared.
   `fit_desoto` starts from one, which failed for 258 of the 300 modules.
 - `ModelChain` applies the PVWatts inverter to the voltages and currents of a diode
   model too. Here it gets only the power.
+- pvlib leaves it to you to put shade and output together. Here `Run` does it. The
+  bright sky around the sun disappears together with the sun.
+- At night a tracker stands flat. pvlib gives "not a number".
+- pvlib has no function for a horizon. `Horizon` is an addition that only its own tests
+  check.
 - pvlib has no tracking range or current limit of the inverter for strings. `Input` is
   an addition, and only its own tests check it.
 - The King sky model is left out. pvlib 0.17 removes it.

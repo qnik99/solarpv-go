@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
-// Array is a group of panels with one direction.
+// Array is a group of panels that stand the same way.
 type Array struct {
-	Panel   Panel
-	Source  Source // the modules of the whole array
+	Mount   Mount
+	Rows    Rows    // only for rows that can shade each other
+	Horizon Horizon // only when something hides the low sun
+	Source  Source  // the modules of the whole array
 	Cover   Cover
 	Heating Heating
 }
@@ -45,6 +48,8 @@ type Output struct {
 
 // ArrayOutput is what one array does at one moment.
 type ArrayOutput struct {
+	Panel           Panel   // the direction at this moment
+	Shaded          float64 // share of the array without direct light, from 0 to 1
 	Irradiance      PanelIrradiance
 	CellIrradiance  float64 // W/m², after the cover
 	CellTemperature float64 // °C
@@ -64,8 +69,8 @@ func (s System) Run(weather []Weather) ([]Output, error) {
 // goroutines. With 0 workers it uses as many as Go runs at once. It stops early,
 // with the error of the context, when the context ends.
 //
-// A [Cover] or [Heating] of your own is then called from several goroutines at
-// the same time. The ones of this package are safe for that.
+// A [Mount], [Source], [Cover] or [Heating] of your own is then called from several
+// goroutines at the same time. The ones of this package are safe for that.
 func (s System) RunParallel(ctx context.Context, weather []Weather, workers int) ([]Output, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
@@ -92,10 +97,21 @@ func (s System) at(w Weather, left float64, arrays []ArrayOutput) Output {
 	out := Output{Sun: SunAt(w.Time, s.Place, AirAt(s.Place.Altitude, w.Air)), Arrays: arrays}
 	extraterrestrial := Extraterrestrial(w.Time)
 	for i, a := range s.Arrays {
-		light := a.Panel.Irradiance(out.Sun, w.Light, extraterrestrial, s.Albedo, s.Sky)
-		inside := light.Direct*a.Cover.Transmits(a.Panel.AngleOfIncidence(out.Sun)) + light.Diffuse()
+		stand := a.Mount.Toward(out.Sun, a.Rows)
+		light := stand.Panel.Irradiance(out.Sun, w.Light, extraterrestrial, s.Albedo, s.Sky)
+		shaded := a.Rows.Shaded(out.Sun, stand)
+		if a.Horizon.Hides(out.Sun) {
+			shaded = 1
+		}
+		if shaded > 0 || a.Rows.Cover > 0 {
+			// The bright sky around the sun is hidden together with the sun.
+			around := stand.Panel.SkyLight(out.Sun, w.Light, extraterrestrial, s.Sky).AroundSun
+			light.Direct *= 1 - shaded
+			light.Sky = around*(1-shaded) + math.Max(light.Sky-around, 0)*(1-a.Rows.SkyLoss(stand))
+		}
+		inside := light.Direct*(1-a.Rows.Blocked(shaded))*a.Cover.Transmits(stand.Panel.AngleOfIncidence(out.Sun)) + light.Diffuse()
 		warmth := a.Heating.CellTemperature(light.Total(), w.Air, w.Wind)
-		arrays[i] = ArrayOutput{Irradiance: light, CellIrradiance: inside, CellTemperature: warmth,
+		arrays[i] = ArrayOutput{Panel: stand.Panel, Shaded: shaded, Irradiance: light, CellIrradiance: inside, CellTemperature: warmth,
 			DC: a.Source.DC(inside, warmth) * left}
 		out.DC += arrays[i].DC
 	}
@@ -131,7 +147,12 @@ func (s System) Validate() error {
 
 // Validate reports every value of the array that is missing or impossible.
 func (a Array) Validate() error {
-	errs := []error{within("tilt", a.Panel.Tilt, 0, 180), within("azimuth", a.Panel.Azimuth, 0, 360)}
+	errs := []error{a.Rows.Validate(), a.Horizon.Validate()}
+	if a.Mount == nil {
+		errs = append(errs, errors.New("no mount"))
+	} else {
+		errs = append(errs, a.Mount.Validate())
+	}
 	if a.Source == nil {
 		errs = append(errs, errors.New("no source"))
 	} else {
