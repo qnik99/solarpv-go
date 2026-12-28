@@ -530,7 +530,7 @@ def sensor():
     c["ghi"] = np.minimum(c["ghi"], c["extra"] * np.cos(np.radians(c["zenith"])))
     airmass = atmosphere.get_relative_airmass(c["zenith"])
     c["measured"] = irradiance._poa_from_ghi(c["tilt"], c["azimuth"], c["zenith"], c["sun_azimuth"], c["ghi"], c["extra"], airmass, c["albedo"])
-    c["found"] = irradiance.ghi_from_poa_driesse_2023(c["tilt"], c["azimuth"], c["zenith"], c["sun_azimuth"], c["measured"], c["extra"], airmass, c["albedo"], xtol=1e-7)
+    c["found"] = irradiance.ghi_from_poa_driesse_2024(c["tilt"], c["azimuth"], c["zenith"], c["sun_azimuth"], c["measured"], c["extra"], airmass, c["albedo"], xtol=1e-7)
     write("sensor", **c)
 
 

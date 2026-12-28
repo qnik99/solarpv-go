@@ -116,7 +116,7 @@ outputs, err := system.Run(file.InYear(2027).Weather)
 | Light without clouds | Ineichen and Perez, simplified Solis, Bird, Haurwitz | `clearsky` |
 | Haze and turbidity | Kasten, Bird and Hulstrom, Ångström | `atmosphere` |
 | Direct and diffuse from global light | Erbs, Erbs-Driesse, Orgill-Hollands, Boland, Louche, DISC, and DIRINT for series | `irradiance` |
-| Light at the ground from a sensor on a panel | Driesse | `irradiance.ghi_from_poa_driesse_2023` |
+| Light at the ground from a sensor on a panel | Driesse | `irradiance.ghi_from_poa_driesse_2024` |
 | Air mass | Kasten and Young | `atmosphere.get_relative_airmass` |
 | Light of the sky on the panel | Even sky, Hay-Davies, Reindl, Klucher, Perez, Perez-Driesse | `irradiance.get_sky_diffuse` |
 | Trackers with one axis | With and without turning back, on flat or sloping ground | `tracking.singleaxis` |
@@ -160,29 +160,36 @@ downloads.
 
 ## Speed
 
-One year of weather, one array, the same models, and the same yearly energy from
-both:
+The same inputs, the same models, the median time of 3 to 7 runs. 105,120 moments are a
+year in steps of 5 minutes, and 8,760 a year in hours:
 
-| Weather | Modules | Cores | pvlib | This package | Times faster |
+| Calculation | Amount | Python | Python, 16 processes | Go without goroutines | Go with 16 goroutines |
 |---|---|---|---|---|---|
-| Hourly | Rated | 1 | 67 ms | 43 ms | 1.5 |
-| Hourly | Strings | 1 | 175 ms | 49 ms | 3.6 |
-| Hourly | Rated | 8 | 44 ms | 5.9 ms | 7 |
-| Hourly | Strings | 8 | 112 ms | 6.6 ms | 17 |
-| 5 minutes | Rated | 1 | 672 ms | 524 ms | 1.3 |
-| 5 minutes | Strings | 1 | 1,694 ms | 597 ms | 2.8 |
-| 5 minutes | Rated | 8 | 105 ms | 59 ms | 1.8 |
-| 5 minutes | Strings | 8 | 260 ms | 63 ms | 4.1 |
+| Position of the sun | 105,120 moments | 598 ms | 65 ms | 429 ms | 45 ms |
+| Light on a tilted panel (Perez) | 105,120 moments | 31 ms | 14.0 ms | 29 ms | 3.9 ms |
+| Tracker that turns back | 105,120 moments | 33 ms | 6.0 ms | 24 ms | 2.8 ms |
+| Best point of a module (single diode) | 105,120 moments | 151 ms | 17.3 ms | 138 ms | 10.9 ms |
+| Module from its data sheet | 400 data sheets | 1,196 ms | 159 ms | 1.7 ms | 0.7 ms |
+| Whole system, simple: one roof | 105,120 moments | 655 ms | 92 ms | 539 ms | 63 ms |
+| Whole system, double-sided rows | 8,760 moments | 70 ms | 36 ms | 51 ms | 6.7 ms |
+| Whole system, complex: two roofs and a tracker, strings, spectrum, an inverter with three inputs | 105,120 moments | 2,018 ms | 437 ms | 961 ms | 98 ms |
 
-pvlib calculates a whole year in one call with fast array operations, so on one core
-the difference is small. It is larger with many cores and short series, where pvlib
-has to pass the work between processes.
+- **On one core**, Go takes a little less time than pvlib for most calculations and half
+  the time for the complex system. pvlib works on a whole year in one call with fast
+  array operations, so there is little to gain in simple formulas.
+- **Fitting data sheets** is where the difference is large, because pvlib has to search
+  for each module in Python. These are only sheets that pvlib can fit without help.
+- **With goroutines**, Go is 7 to 13 times as fast as without for the calculations over a
+  year, on 8 cores with 16 threads. The fits are too short to gain that much.
+- **Python with 16 processes** gains a lot too, but the processes have to be started and
+  given the weather first, which is not counted here.
 
-These are medians of 9 runs (hourly) and 5 runs (5 minutes), on a laptop with a Xeon
-W-11955M, 8 cores and 16 threads, that did little else. pvlib 0.16.2 ran `ModelChain`
-with its standard sun position, without the optional numba package. With 8 cores, both
-used 16 workers. Starting pvlib's processes and reading the weather are not counted.
-[tools/compare](tools/compare) does it all again.
+Measured on a laptop with a Xeon W-11955M that did little else (2 to 3% busy): no CI job
+ran, and a run that met one was repeated. A second pass gave times within 5%, except for some below
+20 ms, which moved by up to 43%. pvlib 0.16.2 ran on Python 3.14 without the optional
+numba package. The sums of the results agree to 9 digits, those of the fitted modules to
+4 digits, and those of the double-sided rows to 3 digits, because pvlib shortens some sums
+there. Reading files is not counted. [tools/compare](tools/compare) does it all again.
 
 ## How it is checked
 
@@ -272,7 +279,7 @@ To calculate the pvlib values or the speed again:
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r tools/reference/requirements.txt
 .venv/bin/python tools/reference/generate.py # the values
-.venv/bin/python tools/compare/compare.py    # the speed, about a minute
+.venv/bin/python tools/compare/compare.py    # the speed, about three minutes
 ```
 
 ## Licence
