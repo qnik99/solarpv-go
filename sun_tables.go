@@ -319,7 +319,7 @@ var nutationTerms = [][4]float64{
 }
 
 // nutationArguments holds the multiples of the five angles of moon and sun.
-var nutationArguments = [][5]float64{
+var nutationArguments = [][5]int8{
 	{0, 0, 0, 0, 1},
 	{-2, 0, 0, 2, 2},
 	{0, 0, 0, 2, 2},
